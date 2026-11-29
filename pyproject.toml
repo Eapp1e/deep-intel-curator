@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deep-intel-curator"
-version = "0.2.0"
+version = "0.1.0"
 description = "Anti-laziness Agent Skill for multi-source information discovery, filtering, two-stage scoring, and citation-verified synthesis"
 readme = "README.md"
 license = { text = "MIT" }

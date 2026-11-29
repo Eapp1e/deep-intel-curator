@@ -9,7 +9,7 @@ description: >-
   single-pass web searches would miss breadth, primary sources, or counter-evidence.
 license: MIT
 metadata:
-  version: "0.2.0"
+  version: "0.1.0"
   repository: "https://github.com/Eapp1e/deep-intel-curator"
 ---
 
