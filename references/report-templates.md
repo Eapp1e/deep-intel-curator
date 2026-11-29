@@ -105,3 +105,22 @@ All reports MUST satisfy `scripts/gate_check.py --stage report`:
 ## 信息源评分排行榜与筛选透明表
 （粘贴 `ledger.py export-bib` 输出 + 附上可导出的 OPML 命令提示）
 ```
+
+---
+
+## Optional Deliverable: Standalone Visual HTML Report (`visualizer.py`)
+
+When the user requests a visual report, dashboard, or shareable presentation
+after passing `gate_check.py --stage report`, generate `<RUN_DIR>/report_visual.html`:
+
+```bash
+python "<SKILL_DIR>/scripts/visualizer.py" render --run-dir "<RUN_DIR>" [--theme light|dark]
+```
+
+Included modules (100% offline, zero external CDN dependencies, print-to-PDF ready):
+1. **Executive Masthead & 6 KPI Cards**: Independent source families, S/A evidence count, primary ratio, fulltext read ratio, counterevidence count, average S/A score.
+2. **Inline SVG Analytics Suite**: Screening & Denoising Funnel, 5-Perspective Coverage Radar, Top-12 Two-Stage Stacked Score Bars (`Rule 0–50 + Semantic 0–50`), Source Role & Grade Donut Charts.
+3. **Interactive Report Viewer + Sidebar TOC**: Clickable `[E#]` citation pills jumping directly to verified evidence cards, plus highlighted `[单源待核]` and `【推论】` badges.
+4. **Searchable & Filterable Evidence Explorer**: Filter by `S`/`A`/`B`/`DROP` grade and keyword search across titles, domains, and extracted facts.
+5. **Noise Filter Audit & Retrieval Hop Timeline**: Full transparency into dropped farms/duplicates and chronological retrieval hops.
+

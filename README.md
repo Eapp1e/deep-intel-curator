@@ -32,6 +32,7 @@ Asking an AI agent directly to "search and summarize topic X" often leads to two
 | Uncalibrated LLM scoring | **Two-Stage Explainable 100-Point Scoring** (0–50 deterministic Python rule score + 0–50 fulltext LLM semantic rubric) |
 | Premature wrap-up & hallucinated links | **Dual Hard Verification Gates** (`gate_check.py`: `--stage coverage` forces Delta search on gaps; `--stage report` blocks hallucinated `[E#]` IDs, truncation placeholders, and undisclosed prompt injections) |
 | Ephemeral one-off research | **Self-Evolving Source Flywheel** (`registry_cli.py` nominates newly discovered S/A-tier domains for promotion into `sources_registry.yaml` with OPML 2.0 export) |
+| Plain text walls hard to review or share | **Optional Standalone Visual HTML Report** (`visualizer.py` renders a zero-CDN interactive dashboard with SVG charts, clickable `[E#]` pills, searchable ledger, and print-to-PDF layout) |
 
 ---
 
@@ -146,7 +147,10 @@ python scripts/gate_check.py --stage coverage --run-dir runs/<run_id>
 python scripts/ledger.py export-bib --run-dir runs/<run_id> --out runs/<run_id>/bib_appendix.md
 python scripts/gate_check.py --stage report --run-dir runs/<run_id> --report runs/<run_id>/report.md
 
-# 8. Nominate high-scoring new domains & export OPML 2.0 (Folo / Inoreader / RSSHub)
+# 8. (Optional) Generate a standalone interactive visual HTML report (zero-CDN, print-to-PDF ready)
+python scripts/visualizer.py render --run-dir runs/<run_id>
+
+# 9. Nominate high-scoring new domains & export OPML 2.0 (Folo / Inoreader / RSSHub)
 python scripts/registry_cli.py nominate --run-dir runs/<run_id>
 python scripts/registry_cli.py export-opml --out curated_sources.opml
 ```
@@ -177,6 +181,7 @@ deep-intel-curator/
 │   ├── fetcher.py                   # Tiered fulltext Markdown extractor + prompt-injection isolation
 │   ├── scorer.py                    # Blacklist, CJK/EN clustering, RRF fusion, 50-pt rule scoring
 │   ├── gate_check.py                # Dual hard verification gates (coverage + report audit)
+│   ├── visualizer.py                # Optional standalone visual HTML report generator (zero-CDN SVG)
 │   └── registry_cli.py              # Self-evolving source registry & OPML 2.0 import/export
 ├── references/                      # On-demand playbooks loaded per mode
 │   ├── workflow-deep-dive.md

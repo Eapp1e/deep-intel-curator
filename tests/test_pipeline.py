@@ -355,3 +355,52 @@ def test_full_anti_laziness_lifecycle(tmp_path: Path) -> None:
     r_imp = _run_cli("registry_cli.py", "--registry", str(temp_reg2), "import-opml", "--file", str(opml_out))
     assert r_imp.returncode == 0
     assert json.loads(r_imp.stdout)["added"] == 1
+
+    # 11. Render standalone visual HTML report from this verified run
+    r_vis = _run_cli("visualizer.py", "render", "--run-dir", str(run_dir))
+    assert r_vis.returncode == 0, r_vis.stderr
+    vis_meta = json.loads(r_vis.stdout)
+    vis_path = Path(vis_meta["output_html"])
+    assert vis_path.exists()
+    vis_html = vis_path.read_text(encoding="utf-8")
+    assert 'aria-label="Information Screening Funnel"' in vis_html
+    assert 'aria-label="5-Perspective Coverage Radar"' in vis_html
+    assert 'aria-label="Top Evidence Two-Stage Scores"' in vis_html
+    assert 'href="#card-E1"' in vis_html
+    assert "Prompt-Injection Flagged" in vis_html
+    # Zero external CDN dependencies
+    assert "cdn.jsdelivr.net" not in vis_html
+    assert "unpkg.com" not in vis_html
+
+
+def test_visualizer_xss_and_unsafe_url_neutralization(tmp_path: Path) -> None:
+    runs_dir = tmp_path / "runs"
+    r_init = _run_cli("ledger.py", "init", "--topic", '<script>alert("xss")</script>', "--mode", "radar", "--out-dir", str(runs_dir))
+    assert r_init.returncode == 0
+    run_dir = Path(json.loads(r_init.stdout)["run_dir"])
+
+    evil_card = [{
+        "url": "javascript:alert(1)",
+        "title": '<img src=x onerror="alert(2)">',
+        "perspective": "domain_analysis",
+        "source_role": "secondary",
+        "fulltext_read": False,
+        "rule_score": 25,
+        "information_gain": 15,
+        "evidence_rigor": 12,
+        "depth_actionability": 12,
+        "key_facts": ['<script>steal()</script>'],
+        "quotes": ['"><svg onload=alert(3)>'],
+    }]
+    r_ev = _run_cli("ledger.py", "add-evidence", "--run-dir", str(run_dir), "--json", json.dumps(evil_card))
+    assert r_ev.returncode == 0
+    (run_dir / "report.md").write_text("# Test\n\n## 核心趋势速览\n[evil](javascript:alert(9)) [E1]\n", encoding="utf-8")
+
+    r_vis = _run_cli("visualizer.py", "render", "--run-dir", str(run_dir))
+    assert r_vis.returncode == 0, r_vis.stderr
+    html_text = (run_dir / "report_visual.html").read_text(encoding="utf-8")
+    assert '<script>alert("xss")</script>' not in html_text
+    assert '<script>steal()</script>' not in html_text
+    assert '<img src=x onerror=' not in html_text
+    assert 'href="javascript:' not in html_text
+    assert "&lt;script&gt;steal()&lt;/script&gt;" in html_text

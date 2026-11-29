@@ -32,6 +32,7 @@
 | 大模型拍脑袋打分漂移 | **两段式可解释 100 分体系**：Python 确定性规则初筛（0–50 分）+ LLM 原文分批精读深度评估（0–50 分） |
 | 提前收尾、编造链接、截断敷衍 | **双阶段硬门禁脚本**：`gate_check.py --stage coverage` 不达标强制触发 Delta 补搜；`--stage report` 拦截幻觉 `[E#]` 引用、中英文截断占位符与未披露的注入风险 |
 | 每次调研从零开始、信源无法沉淀 | **自进化信源库飞轮**：`registry_cli.py` 自动提名本次新发现的 S/A 级优质信源写入 `sources_registry.yaml`，并支持 OPML 2.0 双向导出 |
+| 纯文本长报告不直观、难复核与分享 | **可选专业可视化 HTML 报告**：`visualizer.py` 一键生成零外部 CDN 依赖的交互式单页报告（内置 SVG 漏斗/雷达/双段堆叠/分布环图、可点击 `[E#]` 引用胶囊、可搜索筛选台账与 PDF 打印排版） |
 
 ---
 
@@ -146,7 +147,10 @@ python scripts/gate_check.py --stage coverage --run-dir runs/<run_id>
 python scripts/ledger.py export-bib --run-dir runs/<run_id> --out runs/<run_id>/bib_appendix.md
 python scripts/gate_check.py --stage report --run-dir runs/<run_id> --report runs/<run_id>/report.md
 
-# 8. 提名本次新发现的高分域名并导出 OPML 2.0（可导入 Folo / Inoreader 等阅读器）
+# 8. （可选）一键生成零 CDN 依赖的交互式专业可视化 HTML 报告（支持明暗切换与导出 PDF）
+python scripts/visualizer.py render --run-dir runs/<run_id>
+
+# 9. 提名本次新发现的高分域名并导出 OPML 2.0（可导入 Folo / Inoreader 等阅读器）
 python scripts/registry_cli.py nominate --run-dir runs/<run_id>
 python scripts/registry_cli.py export-opml --out curated_sources.opml
 ```
@@ -177,6 +181,7 @@ deep-intel-curator/
 │   ├── fetcher.py                   # 分级正文 Markdown 抽取 + 防 Prompt Injection 隔离
 │   ├── scorer.py                    # 黑名单过滤、CJK/EN 聚类去重、RRF 融合与 50 分规则引擎
 │   ├── gate_check.py                # 覆盖度 + 终稿审计双阶段硬门禁
+│   ├── visualizer.py                # 可选专业可视化 HTML 报告生成器（纯 SVG 零 CDN 依赖）
 │   └── registry_cli.py              # 自进化信源白名单管理与 OPML 2.0 双向同步
 ├── references/                      # 按运行模式按需加载的操作手册
 │   ├── workflow-deep-dive.md

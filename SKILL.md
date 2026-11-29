@@ -9,7 +9,7 @@ description: >-
   single-pass web searches would miss breadth, primary sources, or counter-evidence.
 license: MIT
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
   repository: "https://github.com/Eapp1e/deep-intel-curator"
 ---
 
@@ -131,6 +131,16 @@ python "<SKILL_DIR>/scripts/gate_check.py" --stage coverage --run-dir "<RUN_DIR>
    ```bash
    python "<SKILL_DIR>/scripts/gate_check.py" --stage report --run-dir "<RUN_DIR>" --report "<RUN_DIR>/report.md"
    ```
+4. **Optional — Visual Interactive HTML Report**: When the user asks for a visual
+   report, executive dashboard, shareable HTML, or PDF-printable deliverable (or
+   by default in `ultra` mode), render a standalone zero-CDN visual report:
+   ```bash
+   python "<SKILL_DIR>/scripts/visualizer.py" render --run-dir "<RUN_DIR>"
+   ```
+   Output: `<RUN_DIR>/report_visual.html` (contains KPI strip, screening funnel,
+   5-perspective radar, top-12 two-stage score breakdown, clickable `[E#]` pills,
+   searchable evidence ledger, drop audit, hop timeline, light/dark toggle, and
+   print-to-PDF layout).
 
 ### Stage 6 — Source Flywheel (Auto-Nomination)
 Nominate newly discovered S/A-tier domains (and noisy domains to block):
