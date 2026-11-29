@@ -26,13 +26,13 @@
 
 | 传统 AI 搜索痛点 | `deep-intel-curator` 的工程化解法 |
 | :--- | :--- |
-| 单一视角浅搜、信源广度不足 | **先广度后深度的五维信源路由矩阵**：内置 `source_matrix.yaml` 按权威度、全面度、讨论量、信息数量、信噪比五维画像，通过 `registry_cli.py breadth-plan` 覆盖 `GitHub`、`Hugging Face`、`arXiv`、`Linux.do`、`V2EX`、`知乎`、`小红书`、`HN`、`Reddit` 等四类信源生态后再定向深挖 |
+| 单一视角浅搜、信源广度不足 | **标准化七维信源路由矩阵 + 广度硬门禁**：内置 36 个中英文平台的 `source_matrix.yaml`（权威度 / 全面度 / 讨论量 / 信息量 / 信噪比 / 时效响应 / 可核验度），按调研意图动态赋权，通过 `registry_cli.py breadth-plan` 覆盖 `GitHub`、`Hugging Face`、`arXiv`、`OpenReview`、`Linux.do`、`V2EX`、`知乎`、`小红书`、`HN`、`Reddit`，并由 Gate 1（`--stage breadth`）在深挖前硬验收 |
 | 只看摘要不读原文 | **分级正文穿透抽取**：`fetcher.py` 将清洗后的 Markdown 落盘，`fulltext_read` 比例直接纳入覆盖度硬门禁校验 |
-| SEO 农场刷屏与单平台霸榜 | **五维信源打分 + 中英文近重复聚类 + RRF + 单根域软上限**：`scorer.py` 剔除内容农场、给无投票源（如 arXiv）提供均势补偿、限制单根域占比 ≤ 28%，并按五视角 × 四原型双层保底选池 |
+| SEO 农场刷屏与单平台霸榜 | **分意图七维打分 + 中英文近重复聚类 + RRF + 单根域上限**：`scorer.py` 剔除内容农场与营销引流帖、给无投票源（如 arXiv）提供均势补偿、限制单根域占比 ≤ 28%，并按五视角 × 四原型双层保底选池 |
 | 大模型拍脑袋打分漂移 | **两段式可解释 100 分体系**：Python 确定性规则初筛（0–50 分）+ LLM 原文分批精读深度评估（0–50 分） |
-| 提前收尾、编造链接、截断敷衍 | **双阶段硬门禁脚本**：`gate_check.py --stage coverage` 不达标强制触发 Delta 补搜；`--stage report` 拦截幻觉 `[E#]` 引用、中英文截断占位符与未披露的注入风险 |
+| 提前收尾、编造链接、截断敷衍 | **三阶段硬门禁脚本**：`gate_check.py` 依次执行 `--stage breadth`（广度门禁）→ `--stage coverage`（覆盖度门禁与 Delta 补搜）→ `--stage report`（终稿引用审计、防截断与注入披露） |
 | 每次调研从零开始、信源无法沉淀 | **自进化信源库飞轮**：`registry_cli.py` 自动提名本次新发现的 S/A 级优质信源写入 `sources_registry.yaml`，并支持 OPML 2.0 双向导出 |
-| 纯文本长报告不直观、难复核与分享 | **可选专业可视化 HTML 报告**：`visualizer.py` 一键生成零外部 CDN 依赖的交互式单页报告（内置 SVG 漏斗/雷达/双段堆叠/分布环图、可点击 `[E#]` 引用胶囊、可搜索筛选台账与 PDF 打印排版） |
+| 纯文本长报告难复核与分享 | **可选极简多主题可视化 HTML 报告**：`visualizer.py` 一键生成零 CDN 依赖的编辑部风单页报告，内置 5 套主题风格（`报刊 / 瑞士 / 北欧 / 宣纸 / 黑白`）、图标化明暗/跟随系统切换、精简 SVG 图表、悬浮 `[E#]` 引用预览与 PDF 打印排版 |
 
 ---
 
@@ -75,10 +75,10 @@ flowchart TD
 $$\text{总分}(0\text{–}100) = \text{Python 规则初筛分}(0\text{–}50) + \text{LLM 精读深度分}(0\text{–}50)$$
 
 - **第一段：Python 确定性规则分（`scripts/scorer.py`，0–50 分）**
-  - **信源权威基底（0–20 分）**：基于 `resources/domain_tiers.yaml` 与个人白名单（`S=20`、`A=15`、`B=10`、`C=5`；`Tier D` 内容农场自动淘汰）。
+  - **七维分意图信源质量分（0–20 分）**：基于 `resources/source_matrix.yaml`（36 个平台）与 `domain_tiers.yaml`，按权威度、全面度、讨论量、信息产出量、信噪比、时效响应、一手可核验度七维加权，随 `--intent` 动态调整权重；`Tier D` 内容农场自动淘汰。
   - **动态半衰期时效分（0–10 分）**：$10 \times 2^{-\Delta t / H}$（`radar` 取 $H=14\text{天}$；`deep-dive`/`ultra` 取 $H=180\text{天}$）。
-  - **RRF 跨源融合与分平台互动分（0–15 分）**：跨检索流倒数排名融合（$K=60$）+ 分平台 $\log(1+x)$ 归一化互动热度（防止大平台高赞淹没小众硬核社区）。
-  - **信号密度启发分（0–5 分）**：对含实测数据/代码/论文/基准测试加分，对标题党与营销软文扣分。
+  - **RRF 跨源融合与分平台互动分（0–15 分）**：跨检索流倒数排名融合（$K=60$）+ 分平台 $\log(1+x)$ 归一化互动热度（对无投票按钮的学术/官方源提供中性均势补偿）。
+  - **信号密度启发分（0–5 分）**：对含实测数据/代码/论文/一手制品加分，对标题党、软广与引流帖扣分。
 - **第二段：LLM 原文精读深度分（`references/scoring-rubric.md`，0–50 分）**
   - **信息增量（0–20 分）** + **论证严谨度（0–15 分）** + **深度与可操作性（0–15 分）**。
 - **综合分级**：**S 级（85–100，核心支柱）** · **A 级（70–84，重要支撑）** · **B 级（55–69，背景参考）** · **DROP（< 55，记入淘汰统计）**。
@@ -179,10 +179,10 @@ deep-intel-curator/
 │   ├── ledger.py                    # 确定性运行台账与状态机 CLI
 │   ├── harvester.py                 # 零 Key + L1 多源并发采集器
 │   ├── fetcher.py                   # 分级正文 Markdown 抽取 + 防 Prompt Injection 隔离
-│   ├── scorer.py                    # 黑名单过滤、CJK/EN 聚类去重、RRF 融合与 50 分规则引擎
-│   ├── gate_check.py                # 覆盖度 + 终稿审计双阶段硬门禁
-│   ├── visualizer.py                # 可选专业可视化 HTML 报告生成器（纯 SVG 零 CDN 依赖）
-│   └── registry_cli.py              # 自进化信源白名单管理与 OPML 2.0 双向同步
+│   ├── scorer.py                    # 七维分意图打分、黑名单过滤、CJK/EN 去重、RRF 与单根域上限
+│   ├── gate_check.py                # 广度 -> 覆盖度 -> 终稿审计三阶段硬门禁
+│   ├── visualizer.py                # 极简 5 主题编辑部风可视化 HTML 报告生成器（纯 SVG 零 CDN）
+│   └── registry_cli.py              # 七维矩阵审计、广度矩阵规划、白名单管理与 OPML 2.0 同步
 ├── references/                      # 按运行模式按需加载的操作手册
 │   ├── workflow-deep-dive.md
 │   ├── workflow-radar.md
@@ -190,7 +190,7 @@ deep-intel-curator/
 │   ├── scoring-rubric.md
 │   └── report-templates.md
 ├── resources/                       # 可自定义领域与偏好配置
-│   ├── source_matrix.yaml           # 五维信源评估矩阵与分意图广度路由包（含 Linux.do/知乎/小红书/V2EX/GitHub）
+│   ├── source_matrix.yaml           # 七维 36 平台评估矩阵与分意图广度路由包（含 Linux.do/知乎/小红书/V2EX/GitHub）
 │   ├── sources_registry.yaml        # 预置 29 个中英文高信号种子 RSS/官方源
 │   ├── domain_tiers.yaml            # S/A/B/C 域名权威度分级与内容农场黑名单
 │   └── profile.yaml                 # 默认模式、语种及外接集成配置

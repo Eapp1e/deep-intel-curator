@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from _common import (
+    INTENTS,
     RESOURCES_DIR,
     ensure_utf8_stdio,
     extract_domain,
@@ -27,6 +28,7 @@ from _common import (
     read_jsonl,
     save_yaml,
 )
+from scorer import ARCHETYPES, compute_platform_index, resolve_factor_weights
 
 ensure_utf8_stdio()
 
@@ -265,12 +267,68 @@ def cmd_import_opml(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_matrix(args: argparse.Namespace) -> int:
+    """Audit and rank configured platforms under the 7-factor intent-weighted model."""
+    matrix = load_yaml(RESOURCES_DIR / "source_matrix.yaml", {}) or {}
+    weights = resolve_factor_weights(matrix, args.intent)
+    platforms = matrix.get("platforms") or {}
+
+    rows: list[dict[str, Any]] = []
+    for dom, prof in platforms.items():
+        if not isinstance(prof, dict):
+            continue
+        arch = str(prof.get("archetype") or "")
+        lang = str(prof.get("lang") or "")
+        if args.archetype and arch != args.archetype:
+            continue
+        if args.lang and lang not in {args.lang, "both"}:
+            continue
+        comp_100, pts_20, factors = compute_platform_index(prof, weights, intent=args.intent)
+        rows.append({
+            "domain": dom,
+            "name": prof.get("name", dom),
+            "archetype": arch,
+            "lang": lang,
+            "access": prof.get("access", "site_search"),
+            "composite_100": comp_100,
+            "rule_source_pts_20": pts_20,
+            "factors": factors,
+        })
+
+    rows.sort(key=lambda r: (-r["composite_100"], r["domain"]))
+    if args.limit:
+        rows = rows[: args.limit]
+
+    print(json.dumps({
+        "intent": args.intent,
+        "weights": {k: round(v, 3) for k, v in weights.items()},
+        "total_platforms": len(rows),
+        "platforms": rows,
+    }, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_breadth_plan(args: argparse.Namespace) -> int:
-    """Generate a Breadth-First 5-perspective bilingual query matrix from source_matrix.yaml."""
+    """Generate a standardized Breadth-First 5-perspective x 4-archetype bilingual query matrix."""
     matrix = load_yaml(RESOURCES_DIR / "source_matrix.yaml", {}) or {}
     bundles = matrix.get("intent_bundles") or {}
     intent = args.intent if args.intent in bundles else "general"
     bundle = bundles.get(intent, {})
+    weights = resolve_factor_weights(matrix, intent)
+    platforms = matrix.get("platforms") or {}
+
+    # Rank top platforms per archetype for transparent SOP target selection
+    top_by_arch: dict[str, list[str]] = {a: [] for a in ARCHETYPES}
+    scored_plats: list[tuple[float, str, str]] = []
+    for dom, prof in platforms.items():
+        if isinstance(prof, dict):
+            comp, _, _ = compute_platform_index(prof, weights, intent=intent)
+            arch = str(prof.get("archetype") or "deep_editorial")
+            scored_plats.append((comp, dom, arch))
+    scored_plats.sort(key=lambda x: (-x[0], x[1]))
+    for _, dom, arch in scored_plats:
+        if arch in top_by_arch and len(top_by_arch[arch]) < 5:
+            top_by_arch[arch].append(dom)
 
     topic_zh = args.topic.strip()
     topic_en = (args.en_topic or args.topic).strip()
@@ -279,72 +337,111 @@ def cmd_breadth_plan(args: argparse.Namespace) -> int:
 
     queries = [
         {
+            "sop_step": "B1_primary_academic",
+            "archetype": "official_academic",
             "perspective": "primary_official",
             "lang": "en",
             "channel": ch_a,
-            "query": f"{topic_en} official documentation paper github open source",
-            "rationale": "Sweep primary official repos, papers, and lab releases first.",
+            "target_platforms": top_by_arch["official_academic"],
+            "query": f"{topic_en} official documentation paper technical report",
+            "rationale": "Sweep first-hand academic preprints, peer-reviewed papers, and official lab releases.",
         },
         {
+            "sop_step": "B2_code_ecosystem",
+            "archetype": "code_ecosystem",
+            "perspective": "primary_official",
+            "lang": "en",
+            "channel": "github,hf_papers,web",
+            "target_platforms": top_by_arch["code_ecosystem"],
+            "query": f"(site:github.com OR site:huggingface.co) {topic_en} open source benchmark release",
+            "rationale": "Sweep authoritative open-source repositories, weights, datasets, and changelogs.",
+        },
+        {
+            "sop_step": "B3_primary_zh",
+            "archetype": "official_academic",
             "perspective": "primary_official",
             "lang": "zh",
             "channel": "web,github",
-            "query": f"{topic_zh} 官方文档 论文 开源项目 发布",
-            "rationale": "Capture Chinese primary releases and open-source ecosystems.",
+            "target_platforms": ["github.com", "huggingface.co"],
+            "query": f"{topic_zh} 官方文档 论文 开源项目 技术报告",
+            "rationale": "Capture Chinese primary releases, open-source ecosystems, and official announcements.",
         },
         {
+            "sop_step": "B4_editorial_en",
+            "archetype": "deep_editorial",
             "perspective": "domain_analysis",
             "lang": "en",
             "channel": "rss,web",
+            "target_platforms": top_by_arch["deep_editorial"],
             "query": f"{topic_en} deep dive architecture analysis trade-offs",
-            "rationale": "Sweep authoritative engineering blogs and curated newsletters.",
+            "rationale": "Sweep curated engineering newsletters, independent blogs, and authoritative tech press.",
         },
         {
+            "sop_step": "B5_editorial_zh",
+            "archetype": "deep_editorial",
             "perspective": "domain_analysis",
             "lang": "zh",
             "channel": "web,rss",
-            "query": f"(site:zhihu.com OR site:infoq.cn OR site:mp.weixin.qq.com) {topic_zh} 深度分析 架构 对比",
-            "rationale": "Sweep Chinese long-form analytical discussions and technical media.",
+            "target_platforms": ["zhihu.com", "infoq.cn", "mp.weixin.qq.com", "caixin.com", "jiqizhixin.com"],
+            "query": f"(site:zhihu.com OR site:infoq.cn OR site:mp.weixin.qq.com OR site:jiqizhixin.com) {topic_zh} 深度分析 架构 对比",
+            "rationale": "Sweep Chinese long-form analytical writing and vertical tech media.",
         },
         {
+            "sop_step": "B6_community_en",
+            "archetype": "high_discussion_community",
             "perspective": "community_feedback",
             "lang": "en",
             "channel": "hackernews,web",
+            "target_platforms": ["news.ycombinator.com", "reddit.com", "lobste.rs"],
             "query": f"({' OR '.join(sites.get('en') or ['site:news.ycombinator.com', 'site:reddit.com'])}) {topic_en}",
-            "rationale": "Sweep high-discussion global practitioner communities.",
+            "rationale": "Sweep high-discussion global engineering communities for unfiltered practitioner feedback.",
         },
         {
+            "sop_step": "B7_community_zh",
+            "archetype": "high_discussion_community",
             "perspective": "community_feedback",
             "lang": "zh",
             "channel": "v2ex,juejin,web",
+            "target_platforms": ["linux.do", "v2ex.com", "zhihu.com", "xiaohongshu.com", "bilibili.com"],
             "query": f"(site:linux.do OR site:v2ex.com OR site:zhihu.com OR site:xiaohongshu.com) {topic_zh} 体验 推荐 实测",
             "rationale": "Sweep high-volume Chinese hubs (Linux.do, V2EX, Zhihu, Xiaohongshu) for real-world experience.",
         },
         {
+            "sop_step": "B8_benchmarks",
+            "archetype": "code_ecosystem",
             "perspective": "data_benchmarks",
             "lang": "en",
             "channel": "web,arxiv,github",
+            "target_platforms": ["arxiv.org", "paperswithcode.com", "github.com"],
             "query": f"{topic_en} benchmark evaluation latency cost comparison",
-            "rationale": "Collect quantitative comparisons and empirical benchmarks.",
+            "rationale": "Collect quantitative comparisons, reproducible evaluations, and cost/latency tables.",
         },
         {
+            "sop_step": "B9_counter_en",
+            "archetype": "high_discussion_community",
             "perspective": "counterevidence",
             "lang": "en",
             "channel": "web,hackernews",
+            "target_platforms": ["news.ycombinator.com", "reddit.com", "github.com"],
             "query": f"{topic_en} limitations failures pitfalls criticism problems",
-            "rationale": "Actively search failure cases and critical perspectives to prevent confirmation bias.",
+            "rationale": "Actively search failure cases and critical perspectives to counter confirmation bias.",
         },
         {
+            "sop_step": "B10_counter_zh",
+            "archetype": "high_discussion_community",
             "perspective": "counterevidence",
             "lang": "zh",
             "channel": "web",
+            "target_platforms": ["linux.do", "v2ex.com", "zhihu.com", "xiaohongshu.com"],
             "query": f"(site:linux.do OR site:v2ex.com OR site:zhihu.com OR site:xiaohongshu.com) {topic_zh} 缺点 避坑 踩坑 争议",
-            "rationale": "Capture candid Chinese community pitfalls and criticisms.",
+            "rationale": "Capture candid Chinese community pitfalls, regressions, and criticisms.",
         },
     ]
 
     payload = {
         "intent": intent,
+        "factor_weights": {k: round(v, 3) for k, v in weights.items()},
+        "top_platforms_by_archetype": top_by_arch,
         "recommended_channel_a": bundle.get("channel_a") or [],
         "recommended_channel_b_sites": sites,
         "queries": queries,
@@ -363,14 +460,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--domain-tiers", default=str(DEFAULT_TIERS))
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    pm = sub.add_parser("matrix", help="Inspect 7-factor intent-weighted platform rankings from source_matrix.yaml")
+    pm.add_argument("--intent", default="general", choices=INTENTS)
+    pm.add_argument("--archetype", choices=ARCHETYPES)
+    pm.add_argument("--lang", choices=["zh", "en", "both"])
+    pm.add_argument("--limit", type=int)
+    pm.set_defaults(func=cmd_matrix)
+
     pbp = sub.add_parser("breadth-plan", help="Generate a Breadth-First bilingual query matrix (incl. Linux.do, V2EX, Zhihu, Xiaohongshu, GitHub, HN)")
     pbp.add_argument("--topic", required=True, help="Topic in Chinese or primary language")
     pbp.add_argument("--en-topic", help="Optional English topic keywords for bilingual sweep")
-    pbp.add_argument(
-        "--intent",
-        default="general",
-        choices=["general", "projects_tools", "research_papers", "industry_news", "product_experience"],
-    )
+    pbp.add_argument("--intent", default="general", choices=INTENTS)
     pbp.add_argument("--out", help="Write query matrix JSON directly to file (consumable by ledger.py plan)")
     pbp.set_defaults(func=cmd_breadth_plan)
 

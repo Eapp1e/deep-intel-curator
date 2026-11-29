@@ -399,22 +399,127 @@ def test_full_anti_laziness_lifecycle(tmp_path: Path) -> None:
     assert r_imp.returncode == 0
     assert json.loads(r_imp.stdout)["added"] == 1
 
-    # 11. Render standalone visual HTML report from this verified run
-    r_vis = _run_cli("visualizer.py", "render", "--run-dir", str(run_dir))
+    # 11. Render minimalist multi-theme visual HTML report from this verified run
+    r_vis = _run_cli("visualizer.py", "render", "--run-dir", str(run_dir), "--style", "swiss", "--theme", "system")
     assert r_vis.returncode == 0, r_vis.stderr
     vis_meta = json.loads(r_vis.stdout)
+    assert vis_meta["style"] == "swiss"
+    assert vis_meta["color_mode"] == "system"
     vis_path = Path(vis_meta["output_html"])
     assert vis_path.exists()
     vis_html = vis_path.read_text(encoding="utf-8")
-    assert 'aria-label="Information Screening Funnel"' in vis_html
-    assert 'aria-label="5-Perspective Coverage Radar"' in vis_html
+    assert 'aria-label="Screening Flow"' in vis_html
     assert 'aria-label="Source Archetype Breadth"' in vis_html
-    assert 'aria-label="Top Evidence Two-Stage Scores"' in vis_html
+    assert 'aria-label="Perspective Coverage"' in vis_html
+    assert 'aria-label="Top Evidence Scores"' in vis_html
+    for style_opt in ("paper", "swiss", "nordic", "sepia", "mono"):
+        assert f'data-style-opt="{style_opt}"' in vis_html
+    for mode_opt in ("light", "dark", "system"):
+        assert f'data-mode-opt="{mode_opt}"' in vis_html
     assert 'data-cite="E1"' in vis_html
     assert "Prompt-Injection Flagged" in vis_html
     # Zero external CDN dependencies
     assert "cdn.jsdelivr.net" not in vis_html
     assert "unpkg.com" not in vis_html
+
+
+def test_standardized_breadth_gate_and_7factor_intent_matrix(tmp_path: Path) -> None:
+    """Verify 7-factor intent weighting, promo-spam penalty, and Gate 1 (--stage breadth)."""
+    # 1. Dynamic 7-factor intent rankings shift sensibly between research_papers and product_experience
+    r_paper = _run_cli("registry_cli.py", "matrix", "--intent", "research_papers")
+    r_prod = _run_cli("registry_cli.py", "matrix", "--intent", "product_experience")
+    assert r_paper.returncode == 0 and r_prod.returncode == 0
+    paper_scores = {p["domain"]: p["composite_100"] for p in json.loads(r_paper.stdout)["platforms"]}
+    prod_scores = {p["domain"]: p["composite_100"] for p in json.loads(r_prod.stdout)["platforms"]}
+    assert paper_scores["arxiv.org"] > paper_scores["xiaohongshu.com"]
+    assert prod_scores["xiaohongshu.com"] > paper_scores["xiaohongshu.com"]
+    assert prod_scores["linux.do"] > prod_scores["arxiv.org"]
+
+    # 2. Promo/affiliate spam penalty in scorer signal density
+    promo_raw = [
+        {
+            "source_id": "clean1",
+            "raw_url": "https://linux.do/t/topic/1001",
+            "domain": "linux.do",
+            "title": "实测基准测试延迟下降 35% 架构复现报告",
+            "snippet": "详细列出吞吐量与延迟对比数据，附 GitHub 源码复现脚本与避坑分析。" * 3,
+            "published_at": "2026-11-28",
+            "channels_seen": ["web"],
+            "perspectives_seen": ["community_feedback"],
+            "stream_ranks": {"web:community_feedback": 1},
+            "engagement": {},
+            "corroboration_count": 1,
+        },
+        {
+            "source_id": "spam1",
+            "raw_url": "https://linux.do/t/topic/1002",
+            "domain": "linux.do",
+            "title": "震惊！限时免费领取 AI 资料 私信领优惠码",
+            "snippet": "点击下方链接领优惠码，软广推广合作私信领取。",
+            "published_at": "2026-11-28",
+            "channels_seen": ["web"],
+            "perspectives_seen": ["community_feedback"],
+            "stream_ranks": {"web:community_feedback": 1},
+            "engagement": {},
+            "corroboration_count": 1,
+        },
+    ]
+    scored_promo, _ = score_and_select(promo_raw, mode="radar", anchor_date="2026-11-29", intent="product_experience")
+    by_sid = {s["source_id"]: s for s in scored_promo}
+    assert by_sid["clean1"]["rule_score_breakdown"]["signal_density"] > by_sid["spam1"]["rule_score_breakdown"]["signal_density"] + 2.0
+    assert by_sid["clean1"]["rule_score_breakdown"]["authority_7factor"] > 0
+
+    # 3. Gate 1 (--stage breadth) rejects narrow/monolingual pool and passes standardized bilingual pool
+    runs_dir = tmp_path / "runs"
+    r_init = _run_cli(
+        "ledger.py", "init", "--topic", "AI Coding Tools", "--mode", "radar",
+        "--intent", "projects_tools", "--out-dir", str(runs_dir),
+    )
+    assert r_init.returncode == 0
+    run_dir = Path(json.loads(r_init.stdout)["run_dir"])
+
+    # Unplanned + empty -> Exit 2
+    r_b_fail = _run_cli("gate_check.py", "--stage", "breadth", "--run-dir", str(run_dir))
+    assert r_b_fail.returncode == 2
+    assert json.loads(r_b_fail.stdout)["passed"] is False
+
+    # Register standardized breadth plan
+    bp_file = tmp_path / "bp.json"
+    assert _run_cli(
+        "registry_cli.py", "breadth-plan", "--topic", "AI 编程工具", "--en-topic", "AI coding tools",
+        "--intent", "projects_tools", "--out", str(bp_file),
+    ).returncode == 0
+    assert _run_cli("ledger.py", "plan", "--run-dir", str(run_dir), "--file", str(bp_file)).returncode == 0
+
+    # Ingest 12 bilingual candidates across 4 archetypes & >= 5 root domains
+    sample_pool = [
+        ("https://arxiv.org/abs/2611.20001", "Coding Agent Benchmark Paper", "primary_official", "en"),
+        ("https://openreview.net/forum?id=abc2026", "Peer-Reviewed Agent Evaluation", "primary_official", "en"),
+        ("https://github.com/orgA/coder-a", "Open Source Coding CLI A", "primary_official", "en"),
+        ("https://github.com/orgB/coder-b", "Open Source Coding CLI B", "data_benchmarks", "en"),
+        ("https://huggingface.co/papers/2611.20002", "HF Daily Paper on Code Models", "primary_official", "en"),
+        ("https://simonwillison.net/2026/Nov/coding/", "Deep Dive into Coding Agents", "domain_analysis", "en"),
+        ("https://news.ycombinator.com/item?id=99001", "HN Discussion on Coding Agents", "community_feedback", "en"),
+        ("https://www.reddit.com/r/programming/comments/r1/coding/", "Reddit Production Review", "counterevidence", "en"),
+        ("https://linux.do/t/topic/88001", "Linux.do AI 编程工具深度实测", "community_feedback", "zh"),
+        ("https://www.v2ex.com/t/99001", "V2EX 开发者使用体验与踩坑", "counterevidence", "zh"),
+        ("https://www.zhihu.com/question/66001", "知乎长文对比主流 AI IDE", "domain_analysis", "zh"),
+        ("https://www.xiaohongshu.com/explore/xhs8801", "小红书一线真实工作流体验", "community_feedback", "zh"),
+    ]
+    batch = [
+        {"url": u, "title": t, "perspective": p, "lang": lg, "published_at": "2026-11-26"}
+        for u, t, p, lg in sample_pool
+    ]
+    assert _run_cli("ledger.py", "ingest", "--run-dir", str(run_dir), "--json", json.dumps(batch)).returncode == 0
+    assert _run_cli("scorer.py", "score", "--run-dir", str(run_dir)).returncode == 0
+
+    r_b_pass = _run_cli("gate_check.py", "--stage", "breadth", "--run-dir", str(run_dir))
+    assert r_b_pass.returncode == 0, r_b_pass.stdout
+    b_res = json.loads(r_b_pass.stdout)
+    assert b_res["passed"] is True
+    assert len(b_res["metrics"]["raw_archetypes_covered"]) == 4
+    assert b_res["metrics"]["zh_candidates"] >= 4
+    assert b_res["metrics"]["en_candidates"] >= 8
 
 
 def test_scorer_root_domain_cap_and_archetype_balance() -> None:

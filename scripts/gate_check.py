@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
-"""Dual-Stage Anti-Laziness Hard Verification Gate (Verification-Before-Completion).
+"""Tri-Stage Anti-Laziness Hard Verification Gate (Verification-Before-Completion).
 
-Enforces deterministic quality thresholds inspired by:
-- obra/superpowers (no completion claim without passing verification output)
-- bytedance/deer-flow (multi-dimension diversity & synthesis readiness checks)
-- affaan-m/ECC (zero unsourced assertions, untrusted-source manipulation disclosure)
-
-Stages:
-  --stage coverage   Exit 0 = ready for synthesis; Exit 2 = coverage gaps -> must run Delta search
-  --stage report     Exit 0 = report verified;     Exit 1 = citation/structure/truncation failure -> fix & retry
+Enforces deterministic quality thresholds across the standardized SOP:
+  --stage breadth    Gate 1 (Pre-Fetch): Exit 0 = breadth ready; Exit 2 = raw/scored breadth too narrow
+  --stage coverage   Gate 2 (Pre-Draft): Exit 0 = ready for synthesis; Exit 2 = coverage gaps -> Delta search
+  --stage report     Gate 3 (Pre-Ship):  Exit 0 = report verified; Exit 1 = citation/structure failure -> fix
 """
 from __future__ import annotations
 
@@ -19,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from _common import (
+    MODE_CONFIGS,
     RESOURCES_DIR,
     contains_secret,
     ensure_utf8_stdio,
@@ -27,7 +24,7 @@ from _common import (
     read_jsonl,
     write_json,
 )
-from scorer import ARCHETYPES, infer_source_archetype
+from scorer import ARCHETYPES, infer_source_archetype, root_domain_of
 
 ensure_utf8_stdio()
 
@@ -69,6 +66,160 @@ REQUIRED_SECTIONS: dict[str, list[tuple[str, str]]] = {
 }
 
 
+CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
+ZH_ECOSYSTEM_DOMAINS = frozenset({
+    "linux.do", "v2ex.com", "zhihu.com", "xiaohongshu.com", "juejin.cn",
+    "bilibili.com", "mp.weixin.qq.com", "infoq.cn", "sspai.com", "caixin.com",
+    "thepaper.cn", "jiqizhixin.com", "36kr.com", "qbitai.com", "oschina.net",
+})
+
+
+def _load_matrix_platforms() -> dict[str, dict[str, Any]]:
+    matrix = load_yaml(RESOURCES_DIR / "source_matrix.yaml", {}) or {}
+    return {
+        str(k).strip().lower(): v
+        for k, v in (matrix.get("platforms") or {}).items()
+        if isinstance(v, dict)
+    }
+
+
+def check_breadth(run_dir: Path) -> tuple[int, dict[str, Any]]:
+    """Gate 1: Enforce standardized Breadth-First discovery BEFORE spending budget on deep fulltext reads."""
+    manifest = read_json(run_dir / "run_manifest.json")
+    if not manifest:
+        raise SystemExit(f"ERROR: run_manifest.json not found in {run_dir}")
+
+    mode = manifest["mode"]
+    defaults = MODE_CONFIGS.get(mode, MODE_CONFIGS["deep-dive"])
+    cfg = {**defaults, **(manifest.get("thresholds") or {})}
+
+    qmatrix = read_json(run_dir / "query_matrix.json", {"queries": []}) or {"queries": []}
+    raw_items = read_jsonl(run_dir / "raw_items.jsonl")
+    scored = read_jsonl(run_dir / "scored_candidates.jsonl")
+    platforms = _load_matrix_platforms()
+
+    planned_persp = {q.get("perspective") for q in (qmatrix.get("queries") or []) if q.get("perspective")}
+    missing_plan_persp = sorted(set(cfg["required_perspectives"]) - planned_persp)
+
+    raw_roots = {root_domain_of(r.get("domain", "")) for r in raw_items if r.get("domain")}
+    raw_archetypes = {
+        infer_source_archetype(r.get("domain", ""), r.get("raw_url", ""), platforms)
+        for r in raw_items
+        if r.get("domain")
+    }
+
+    zh_count = 0
+    en_count = 0
+    for r in raw_items:
+        dom = (r.get("domain") or "").lower()
+        root = root_domain_of(dom)
+        lang = (r.get("lang") or "").lower()
+        blob = f"{r.get('title', '')} {r.get('snippet', '')}"
+        is_zh = lang == "zh" or dom in ZH_ECOSYSTEM_DOMAINS or root in ZH_ECOSYSTEM_DOMAINS or bool(CJK_CHAR_RE.search(blob))
+        if is_zh:
+            zh_count += 1
+        else:
+            en_count += 1
+
+    selected = [s for s in scored if s.get("selected_for_fetch")]
+    selected_roots: dict[str, int] = {}
+    selected_archetypes: set[str] = set()
+    for s in selected:
+        rd = s.get("root_domain") or root_domain_of(s.get("domain", ""))
+        if rd:
+            selected_roots[rd] = selected_roots.get(rd, 0) + 1
+        if s.get("domain"):
+            selected_archetypes.add(
+                s.get("source_archetype") or infer_source_archetype(s.get("domain", ""), s.get("raw_url", ""), platforms)
+            )
+
+    max_root_name = ""
+    max_root_share = 0.0
+    if selected and selected_roots:
+        max_root_name, max_cnt = max(selected_roots.items(), key=lambda kv: kv[1])
+        max_root_share = round(max_cnt / len(selected), 3)
+
+    min_raw = int(cfg.get("min_raw_candidates", 20))
+    min_roots = int(cfg.get("min_raw_root_domains", 8))
+    min_arch = int(cfg.get("min_archetypes", 3 if mode in {"deep-dive", "ultra", "source-hunt"} else 2))
+    cap_share = float(cfg.get("max_root_share", 0.35))
+    langs_req = [str(l).lower() for l in (manifest.get("languages") or [])]
+
+    failures: list[dict[str, Any]] = []
+    next_actions: list[str] = []
+
+    if missing_plan_persp:
+        failures.append({
+            "check": "query_matrix_planned",
+            "missing_perspectives": missing_plan_persp,
+            "planned_queries": len(qmatrix.get("queries") or []),
+        })
+        next_actions.append("Run `registry_cli.py breadth-plan` then `ledger.py plan` covering all required perspectives.")
+
+    if len(raw_items) < min_raw:
+        failures.append({"check": "min_raw_candidates", "actual": len(raw_items), "required": min_raw})
+        next_actions.append("Run Channel A (`harvester.py --intent ...`) + Channel B bilingual site sweeps before scoring.")
+
+    if len(raw_roots) < min_roots:
+        failures.append({"check": "min_raw_root_domains", "actual": len(raw_roots), "required": min_roots})
+        next_actions.append("Expand distinct root platforms across official labs, GitHub/HF, deep editorial, and discussion hubs.")
+
+    if len(raw_archetypes) < min_arch:
+        missing_arch = sorted(set(ARCHETYPES) - raw_archetypes)
+        failures.append({
+            "check": "raw_archetype_breadth",
+            "actual": len(raw_archetypes),
+            "required": min_arch,
+            "missing": missing_arch,
+        })
+        next_actions.append(f"Sweep missing source archetypes {missing_arch} via `registry_cli.py breadth-plan`.")
+
+    if "zh" in langs_req and "en" in langs_req:
+        if zh_count == 0 or en_count == 0:
+            failures.append({
+                "check": "bilingual_breadth",
+                "zh_items": zh_count,
+                "en_items": en_count,
+            })
+            next_actions.append("Ingest both Chinese (Linux.do/V2EX/Zhihu/Xiaohongshu) and English (arXiv/GitHub/HN/Reddit) candidates.")
+
+    if len(selected) >= 8 and max_root_share > cap_share:
+        failures.append({
+            "check": "max_single_root_share",
+            "dominant_root": max_root_name,
+            "actual_share": max_root_share,
+            "max_allowed": cap_share,
+        })
+        next_actions.append("Re-run `scorer.py score` or widen Channel B domains so no single root platform monopolizes Top-K.")
+
+    passed = len(failures) == 0
+    if passed:
+        manifest["current_stage"] = "stage_2_breadth_passed"
+        write_json(run_dir / "run_manifest.json", manifest)
+
+    payload = {
+        "stage": "breadth",
+        "mode": mode,
+        "intent": manifest.get("intent", "general"),
+        "passed": passed,
+        "metrics": {
+            "planned_queries": len(qmatrix.get("queries") or []),
+            "raw_candidates": len(raw_items),
+            "raw_root_domains": len(raw_roots),
+            "raw_archetypes_covered": sorted(raw_archetypes),
+            "zh_candidates": zh_count,
+            "en_candidates": en_count,
+            "selected_for_fetch": len(selected),
+            "selected_archetypes_covered": sorted(selected_archetypes),
+            "dominant_selected_root": max_root_name,
+            "dominant_selected_share": max_root_share,
+        },
+        "failures": failures,
+        "next_actions": next_actions,
+    }
+    return (0 if passed else 2), payload
+
+
 def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tuple[int, dict[str, Any]]:
     manifest = read_json(run_dir / "run_manifest.json")
     if not manifest:
@@ -89,18 +240,13 @@ def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tup
     perspectives_covered = {c.get("perspective") for c in valid_cards if c.get("perspective")}
     sa_fulltext_count = sum(1 for c in sa_cards if c.get("fulltext_read"))
 
-    matrix = load_yaml(RESOURCES_DIR / "source_matrix.yaml", {}) or {}
-    platforms = {
-        str(k).strip().lower(): v
-        for k, v in (matrix.get("platforms") or {}).items()
-        if isinstance(v, dict)
-    }
+    platforms = _load_matrix_platforms()
     archetypes_covered = {
         infer_source_archetype(c.get("domain", ""), c.get("raw_url", ""), platforms)
         for c in valid_cards
         if c.get("domain")
     }
-    min_archetypes = 3 if manifest["mode"] in {"deep-dive", "ultra"} else 2
+    min_archetypes = int(cfg.get("min_archetypes", 3 if manifest["mode"] in {"deep-dive", "ultra"} else 2))
 
     primary_ratio = (len(primary_cards) / len(valid_cards)) if valid_cards else 0.0
     sa_ft_ratio = (sa_fulltext_count / len(sa_cards)) if sa_cards else 0.0
@@ -333,8 +479,8 @@ def check_report(run_dir: Path, report_path: Path) -> tuple[int, dict[str, Any]]
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="gate_check.py", description="Hard anti-laziness verification gate")
-    parser.add_argument("--stage", choices=["coverage", "report"], required=True)
+    parser = argparse.ArgumentParser(prog="gate_check.py", description="Tri-stage anti-laziness verification gate (breadth -> coverage -> report)")
+    parser.add_argument("--stage", choices=["breadth", "coverage", "report"], required=True)
     parser.add_argument("--run-dir", required=True)
     parser.add_argument("--report", help="Path to report.md (defaults to <run-dir>/report.md)")
     parser.add_argument(
@@ -345,7 +491,9 @@ def main() -> int:
     args = parser.parse_args()
 
     run_dir = Path(args.run_dir).expanduser().resolve()
-    if args.stage == "coverage":
+    if args.stage == "breadth":
+        code, payload = check_breadth(run_dir)
+    elif args.stage == "coverage":
         code, payload = check_coverage(run_dir, allow_override_after_max=args.allow_override_after_max)
     else:
         report_path = Path(args.report).expanduser().resolve() if args.report else (run_dir / "report.md")

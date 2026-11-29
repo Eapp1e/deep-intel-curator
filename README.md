@@ -26,13 +26,13 @@ Asking an AI agent directly to "search and summarize topic X" often leads to two
 
 | Failure Mode | Deterministic Fix in `deep-intel-curator` |
 | :--- | :--- |
-| Shallow single-angle search | **Breadth-First 5-Perspective & 4-Archetype Matrix** (`registry_cli.py breadth-plan` + `resources/source_matrix.yaml` sweep official/academic, GitHub/HF, deep editorial, and high-discussion communities like `Linux.do`, `V2EX`, `Zhihu`, `Xiaohongshu`, `HN`, `Reddit` before drilling deep) |
+| Shallow single-angle search | **Standardized 7-Factor Breadth Matrix** (`registry_cli.py matrix` + `breadth-plan` + `resources/source_matrix.yaml` sweep 36 bilingual platforms across 4 archetypes × 5 perspectives — `GitHub`, `Hugging Face`, `arXiv`, `OpenReview`, `Linux.do`, `V2EX`, `Zhihu`, `Xiaohongshu`, `HN`, `Reddit` — enforced by Gate 1 `--stage breadth` before deep fetching) |
 | Snippet-only skimming | **Tiered Full-Text Extraction** (`fetcher.py` saves clean Markdown on disk and tracks `fulltext_read` ratio inside the coverage gate) |
-| SEO farms & single-platform dominance | **5-Factor Source Scoring + CJK/EN Dedup + RRF + Root-Domain Cap** (`scorer.py` evaluates authority, comprehensiveness, discussion volume, info volume, and signal-to-noise; caps any single root platform at ≤ 28% of Top-K; and reserves slots across all 5 perspectives & 4 archetypes) |
+| SEO farms & single-platform dominance | **Intent-Weighted 7-Factor Scoring + CJK/EN Dedup + RRF + Root-Domain Cap** (`scorer.py` evaluates authority, comprehensiveness, discussion volume, info volume, signal-to-noise, timeliness, and verifiability; penalizes clickbait/affiliate spam; caps any single root platform at ≤ 28% of Top-K; and reserves slots across all 5 perspectives & 4 archetypes) |
 | Uncalibrated LLM scoring | **Two-Stage Explainable 100-Point Scoring** (0–50 deterministic Python rule score + 0–50 fulltext LLM semantic rubric) |
-| Premature wrap-up & hallucinated links | **Dual Hard Verification Gates** (`gate_check.py`: `--stage coverage` forces Delta search on gaps; `--stage report` blocks hallucinated `[E#]` IDs, truncation placeholders, and undisclosed prompt injections) |
+| Premature wrap-up & hallucinated links | **Tri-Stage Hard Verification Gates** (`gate_check.py`: `--stage breadth` enforces pre-fetch breadth; `--stage coverage` forces Delta search on gaps; `--stage report` blocks hallucinated `[E#]` IDs, truncation placeholders, and undisclosed prompt injections) |
 | Ephemeral one-off research | **Self-Evolving Source Flywheel** (`registry_cli.py` nominates newly discovered S/A-tier domains for promotion into `sources_registry.yaml` with OPML 2.0 export) |
-| Plain text walls hard to review or share | **Optional Standalone Visual HTML Report** (`visualizer.py` renders a zero-CDN interactive dashboard with SVG charts, clickable `[E#]` pills, searchable ledger, and print-to-PDF layout) |
+| Plain text walls hard to review or share | **Optional Minimalist Multi-Theme Visual HTML Report** (`visualizer.py` renders a zero-CDN editorial report with 5 switchable themes `paper|swiss|nordic|sepia|mono`, icon-only Light/Dark/System toggle, simplified SVG visuals, floating `[E#]` previews, filterable ledger, and PDF print CSS) |
 
 ---
 
@@ -75,10 +75,10 @@ flowchart TD
 $$\text{TotalScore}(0\text{–}100) = \text{RuleScore}_{\text{Python}}(0\text{–}50) + \text{SemanticScore}_{\text{LLM}}(0\text{–}50)$$
 
 - **Stage 3a — Deterministic Rule Score (`scripts/scorer.py`, 0–50)**:
-  - **Authority Tier (0–20)**: `resources/domain_tiers.yaml` + user registry (`S=20`, `A=15`, `B=10`, `C=5`; `Tier D` content farms auto-dropped).
+  - **7-Factor Intent-Weighted Source Quality (0–20)**: Calibrated across 36 platforms (`resources/source_matrix.yaml` + `domain_tiers.yaml`) on authority, comprehensiveness, discussion volume, info volume, signal-to-noise, timeliness, and verifiability, dynamically weighted by `--intent`; `Tier D` content farms auto-dropped.
   - **Dynamic Half-Life Recency (0–10)**: $10 \times 2^{-\Delta t / H}$ (`radar`: $H=14\text{d}$; `deep-dive`/`ultra`: $H=180\text{d}$).
-  - **RRF Fusion & Normalized Engagement (0–15)**: Reciprocal Rank Fusion ($K=60$) across streams + per-platform $\log(1+x)$ normalized community engagement.
-  - **Signal Density (0–5)**: Rewards concrete numbers/benchmarks/code/citations and penalizes clickbait patterns.
+  - **RRF Fusion & Normalized Engagement (0–15)**: Reciprocal Rank Fusion ($K=60$) across streams + per-platform $\log(1+x)$ normalized engagement (with fair neutral parity for no-vote academic/official sources).
+  - **Signal Density (0–5)**: Rewards concrete numbers/benchmarks/primary artifacts and penalizes clickbait and affiliate/promo spam.
 - **Stage 3b — Fulltext LLM Semantic Score (`references/scoring-rubric.md`, 0–50)**:
   - **Information Gain (0–20)** + **Evidence Rigor (0–15)** + **Depth & Actionability (0–15)**.
 - **Grades**: **S** (85–100, core pillar) · **A** (70–84, strong support) · **B** (55–69, background context) · **DROP** (< 55, logged in drop summary).
@@ -179,10 +179,10 @@ deep-intel-curator/
 │   ├── ledger.py                    # Deterministic run state machine & evidence ledger CLI
 │   ├── harvester.py                 # Concurrent zero-key + L1 multi-source harvester
 │   ├── fetcher.py                   # Tiered fulltext Markdown extractor + prompt-injection isolation
-│   ├── scorer.py                    # Blacklist, CJK/EN clustering, RRF fusion, 50-pt rule scoring
-│   ├── gate_check.py                # Dual hard verification gates (coverage + report audit)
-│   ├── visualizer.py                # Optional standalone visual HTML report generator (zero-CDN SVG)
-│   └── registry_cli.py              # Self-evolving source registry & OPML 2.0 import/export
+│   ├── scorer.py                    # 7-factor intent scoring, blacklist, CJK/EN dedup, RRF & root-domain cap
+│   ├── gate_check.py                # Tri-stage hard verification gates (breadth -> coverage -> report)
+│   ├── visualizer.py                # Minimalist 5-theme editorial HTML report generator (zero-CDN SVG)
+│   └── registry_cli.py              # 7-factor matrix auditor, breadth planner, registry & OPML 2.0 CLI
 ├── references/                      # On-demand playbooks loaded per mode
 │   ├── workflow-deep-dive.md
 │   ├── workflow-radar.md
@@ -190,7 +190,7 @@ deep-intel-curator/
 │   ├── scoring-rubric.md
 │   └── report-templates.md
 ├── resources/                       # Editable domain & personal preference configs
-│   ├── source_matrix.yaml           # 5-factor platform intelligence matrix & intent breadth bundles
+│   ├── source_matrix.yaml           # 7-factor 36-platform matrix & intent-weighted breadth bundles
 │   ├── sources_registry.yaml        # 29 bilingual seed high-signal RSS/official sources
 │   ├── domain_tiers.yaml            # S/A/B/C authority tiers & content-farm blacklist
 │   └── profile.yaml                 # Default mode, languages, and integration hooks

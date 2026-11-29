@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from _common import (
+    INTENTS,
     MODE_CONFIGS,
     PERSPECTIVES,
     SOURCE_ROLES,
@@ -77,10 +78,11 @@ def cmd_init(args: argparse.Namespace) -> int:
 
     mode_cfg = dict(MODE_CONFIGS[args.mode])
     manifest = {
-        "schema_version": "2.0.0",
+        "schema_version": "2.1.0",
         "run_id": run_name,
         "topic": args.topic,
         "mode": args.mode,
+        "intent": args.intent,
         "languages": [lang.strip() for lang in args.languages.split(",") if lang.strip()],
         "anchor_date": anchor_date,
         "created_utc": now_utc_iso(),
@@ -102,7 +104,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     }
     _save_manifest(run_dir, manifest)
 
-    write_json(run_dir / "query_matrix.json", {"topic": args.topic, "anchor_date": anchor_date, "queries": []})
+    write_json(run_dir / "query_matrix.json", {"topic": args.topic, "anchor_date": anchor_date, "intent": args.intent, "queries": []})
     for fname in ("hops.jsonl", "raw_items.jsonl", "scored_candidates.jsonl", "dropped_items.jsonl", "evidence_cards.jsonl"):
         (run_dir / fname).write_text("", encoding="utf-8")
 
@@ -111,7 +113,10 @@ def cmd_init(args: argparse.Namespace) -> int:
         "run_dir": str(run_dir),
         "anchor_date": anchor_date,
         "mode": args.mode,
+        "intent": args.intent,
         "required_perspectives": mode_cfg["required_perspectives"],
+        "min_raw_candidates": mode_cfg["min_raw_candidates"],
+        "min_archetypes": mode_cfg["min_archetypes"],
         "min_independent_domains": mode_cfg["min_independent_domains"],
     }, ensure_ascii=False, indent=2))
     return 0
@@ -151,7 +156,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
         channel = str(q.get("channel", "web")).strip().lower()
         covered.add(perspective)
         langs_seen.add(lang)
-        normalized.append({
+        entry: dict[str, Any] = {
             "query_id": q.get("query_id") or f"Q{idx:02d}",
             "perspective": perspective,
             "lang": lang,
@@ -159,7 +164,14 @@ def cmd_plan(args: argparse.Namespace) -> int:
             "query": query_text,
             "rationale": str(q.get("rationale", "")).strip(),
             "status": q.get("status", "planned"),
-        })
+        }
+        if q.get("archetype"):
+            entry["archetype"] = str(q["archetype"]).strip()
+        if q.get("target_platforms"):
+            entry["target_platforms"] = list(q["target_platforms"])
+        if q.get("sop_step"):
+            entry["sop_step"] = str(q["sop_step"]).strip()
+        normalized.append(entry)
 
     missing = sorted(required - covered)
     if missing and not args.allow_partial:
@@ -560,13 +572,16 @@ def cmd_status(args: argparse.Namespace) -> int:
     ft_files = list((run_dir / "fulltexts").glob("*.md")) if (run_dir / "fulltexts").exists() else []
 
     if not matrix.get("queries"):
-        next_step = "Run `ledger.py plan` with a 5-perspective orthogonal query matrix."
+        next_step = "Run `registry_cli.py breadth-plan` then `ledger.py plan` with a 5-perspective bilingual query matrix."
     elif not raw_items:
-        next_step = "Execute Channel A (harvester.py) + Channel B (search_web) and run `ledger.py ingest`."
+        next_step = "Execute Channel A (`harvester.py`) + Channel B (`search_web` site sweeps) and run `ledger.py ingest`."
     elif not scored:
-        next_step = "Run `scorer.py score --run-dir <run_dir>` for rule scoring, dedup, and RRF selection."
+        next_step = "Run `scorer.py score --run-dir <run_dir>` for 7-factor scoring, dedup, RRF, and breadth-balanced Top-K."
     elif not ft_files:
-        next_step = "Run `fetcher.py fetch --run-dir <run_dir>` to extract fulltext Markdown for Top-K candidates."
+        if manifest.get("current_stage") != "stage_2_breadth_passed":
+            next_step = "Run `gate_check.py --stage breadth --run-dir <run_dir>`, then `fetcher.py fetch --run-dir <run_dir>`."
+        else:
+            next_step = "Run `fetcher.py fetch --run-dir <run_dir>` to extract fulltext Markdown for Top-K candidates."
     elif not cards:
         next_step = "Read extracted fulltexts in batches of 5-8 and call `ledger.py add-evidence`."
     else:
@@ -576,6 +591,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         "run_id": manifest["run_id"],
         "topic": manifest["topic"],
         "mode": manifest["mode"],
+        "intent": manifest.get("intent", "general"),
         "anchor_date": manifest["anchor_date"],
         "current_stage": manifest["current_stage"],
         "queries_planned": len(matrix.get("queries", [])),
@@ -662,6 +678,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_init = sub.add_parser("init", help="Initialize a new research run")
     p_init.add_argument("--topic", required=True)
     p_init.add_argument("--mode", choices=sorted(MODE_CONFIGS), default="deep-dive")
+    p_init.add_argument("--intent", choices=INTENTS, default="general", help="Intent profile for 7-factor source weighting & breadth routing")
     p_init.add_argument("--out-dir", default="runs")
     p_init.add_argument("--name", help="Optional custom run folder name")
     p_init.add_argument("--languages", default="zh,en", help="Comma-separated language codes")

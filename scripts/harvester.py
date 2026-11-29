@@ -37,11 +37,13 @@ from typing import Any
 import requests
 
 from _common import (
+    INTENTS,
     PERSPECTIVES,
     RESOURCES_DIR,
     ensure_utf8_stdio,
     load_yaml,
     parse_date_utc,
+    read_json,
 )
 
 ensure_utf8_stdio()
@@ -805,8 +807,13 @@ def cmd_harvest(args: argparse.Namespace) -> int:
     intent_bundles = matrix.get("intent_bundles") or {}
     recommended_site_queries: list[str] = []
 
-    if args.intent and args.intent in intent_bundles and args.channels == "default":
-        bundle = intent_bundles[args.intent]
+    effective_intent = args.intent
+    if not effective_intent and args.run_dir:
+        man = read_json(Path(args.run_dir).expanduser().resolve() / "run_manifest.json", {}) or {}
+        effective_intent = man.get("intent") or "general"
+
+    if effective_intent and effective_intent in intent_bundles and args.channels == "default":
+        bundle = intent_bundles[effective_intent]
         channels = [c for c in (bundle.get("channel_a") or DEFAULT_CHANNELS) if c in COLLECTORS]
         for lang_sites in (bundle.get("channel_b_sites") or {}).values():
             for site_expr in lang_sites:
@@ -921,6 +928,7 @@ def cmd_harvest(args: argparse.Namespace) -> int:
     output: dict[str, Any] = {
         "status": "ok",
         "query": args.query,
+        "intent": effective_intent or "general",
         "total_items": len(all_items),
         "channels": channel_report,
     }
@@ -948,7 +956,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ph.add_argument(
         "--intent",
-        choices=["general", "projects_tools", "research_papers", "industry_news", "product_experience"],
+        choices=INTENTS,
         help="Auto-select Channel A sources and Channel B site-scoped breadth queries from source_matrix.yaml",
     )
     ph.add_argument("--limit", type=int, default=10, help="Max items per channel")

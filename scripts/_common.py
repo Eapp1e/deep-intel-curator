@@ -72,6 +72,14 @@ SOURCE_ROLES = [
     "counterevidence",      # Explicit critiques, failure cases, risk/limitation evidence
 ]
 
+INTENTS = [
+    "general",
+    "projects_tools",
+    "research_papers",
+    "industry_news",
+    "product_experience",
+]
+
 MODE_CONFIGS: dict[str, dict[str, Any]] = {
     "radar": {
         "description": "Fast multi-source news & trend radar (recent 7-30 days)",
@@ -80,6 +88,10 @@ MODE_CONFIGS: dict[str, dict[str, Any]] = {
         "min_per_perspective": 2,
         "max_per_domain": 3,
         "required_perspectives": ["primary_official", "domain_analysis", "community_feedback"],
+        "min_raw_candidates": 12,
+        "min_raw_root_domains": 5,
+        "min_archetypes": 2,
+        "max_root_share": 0.38,
         "min_independent_domains": 8,
         "min_sa_cards": 6,
         "min_primary_ratio": 0.15,
@@ -96,6 +108,10 @@ MODE_CONFIGS: dict[str, dict[str, Any]] = {
         "min_per_perspective": 3,
         "max_per_domain": 2,
         "required_perspectives": ["primary_official", "domain_analysis", "community_feedback"],
+        "min_raw_candidates": 25,
+        "min_raw_root_domains": 10,
+        "min_archetypes": 3,
+        "max_root_share": 0.30,
         "min_independent_domains": 15,
         "min_sa_cards": 10,
         "min_primary_ratio": 0.25,
@@ -112,6 +128,10 @@ MODE_CONFIGS: dict[str, dict[str, Any]] = {
         "min_per_perspective": 3,
         "max_per_domain": 3,
         "required_perspectives": list(PERSPECTIVES),
+        "min_raw_candidates": 25,
+        "min_raw_root_domains": 8,
+        "min_archetypes": 3,
+        "max_root_share": 0.35,
         "min_independent_domains": 12,
         "min_sa_cards": 8,
         "min_primary_ratio": 0.30,
@@ -128,6 +148,10 @@ MODE_CONFIGS: dict[str, dict[str, Any]] = {
         "min_per_perspective": 4,
         "max_per_domain": 3,
         "required_perspectives": list(PERSPECTIVES),
+        "min_raw_candidates": 40,
+        "min_raw_root_domains": 12,
+        "min_archetypes": 4,
+        "max_root_share": 0.32,
         "min_independent_domains": 20,
         "min_sa_cards": 14,
         "min_primary_ratio": 0.35,

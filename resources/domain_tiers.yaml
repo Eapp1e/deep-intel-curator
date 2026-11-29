@@ -17,12 +17,14 @@ tier_s:
   - icml.cc
   - github.com
   - huggingface.co
+  - paperswithcode.com
   - openai.com
   - anthropic.com
   - deepmind.google
   - ai.google.dev
   - research.google
   - ai.meta.com
+  - metr.org
   - engineering.fb.com
   - docs.python.org
   - developer.mozilla.org
@@ -89,6 +91,9 @@ tier_b:
   - juejin.cn
   - mp.weixin.qq.com
   - bilibili.com
+  - producthunt.com
+  - oschina.net
+  - segmentfault.com
   - dev.to
   - stackoverflow.com
   - techcrunch.com
