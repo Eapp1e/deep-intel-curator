@@ -1217,27 +1217,28 @@ def test_evo10_visualizer_empty_and_copy_cite(tmp_path: Path) -> None:
 
 
 def test_visualizer_fluid_layout_content_focus_and_brand_favicon(tmp_path: Path) -> None:
-    """Verify fluid 27-inch adaptive layout, focused report view (appendix relocation), and embedded SVG favicon."""
-    from visualizer import split_report_and_appendix
+    """Verify fluid 27-inch layout, draggable TOC splitter, 洞察 report visuals, merged 信源 charts, theme popover, and AI handoff export."""
+    from visualizer import split_report_sections
 
     icon_file = SCRIPTS_DIR.parent / "assets" / "icon.svg"
     assert icon_file.exists() and "<svg" in icon_file.read_text(encoding="utf-8")
 
     sample_md = (
         "# 2026 前沿研究报告\n\n"
-        "## 核心结论速览（TL;DR）\n- 核心发现 A [E1]。\n\n"
-        "## 深度整合分析\n正文深度讨论内容 [E1]。\n\n"
+        "## 核心结论速览（TL;DR）\n- **核心判断 1（高置信）**：系统吞吐提升 **5.48×** [E1]。\n\n"
+        "## 深度整合分析\n### 1. 架构演进\n正文深度讨论 `vLLM` 与 `Laminar` 性能对比 [E1]。\n\n"
+        "| 方案 | 加速比 |\n| --- | --- |\n| Laminar | **5.48×** |\n\n"
+        "## 分歧、争议与反面证据（Counterevidence）\n存在集群规模门槛争议。\n\n"
         "## 信息源评分排行榜与筛选透明表\n### 入选高价值信源\n| ID | 标题 |\n| --- | --- |\n| E1 | Source |\n\n"
         "## 信息盲区与后续追踪建议\n需要持续追踪生产成本数据。\n\n"
         "## 参考信源索引\n- [E1] https://example.org/a\n"
     )
-    main_md, app_md = split_report_and_appendix(sample_md)
-    assert "核心发现 A" in main_md
-    assert "需要持续追踪生产成本数据" in main_md
-    assert "信息源评分排行榜与筛选透明表" not in main_md
-    assert "参考信源索引" not in main_md
-    assert "信息源评分排行榜与筛选透明表" in app_md
-    assert "参考信源索引" in app_md
+    main_md, proc_md, app_md = split_report_sections(sample_md)
+    assert "核心判断 1" in main_md and "正文深度讨论" in main_md
+    assert "分歧、争议与反面证据" not in main_md and "信息盲区与后续追踪建议" not in main_md
+    assert "信息源评分排行榜与筛选透明表" not in main_md and "参考信源索引" not in main_md
+    assert "分歧、争议与反面证据" in proc_md and "信息盲区与后续追踪建议" in proc_md
+    assert "信息源评分排行榜与筛选透明表" in app_md and "参考信源索引" in app_md
 
     r = _run_cli("ledger.py", "init", "--topic", "Focus UI Test", "--mode", "deep-dive", "--anchor-date", "2026-11-29", "--out-dir", str(tmp_path))
     rd = Path(json.loads(r.stdout)["run_dir"])
@@ -1248,41 +1249,57 @@ def test_visualizer_fluid_layout_content_focus_and_brand_favicon(tmp_path: Path)
     }])).returncode == 0
     (rd / "report.md").write_text(sample_md, encoding="utf-8")
 
+    # Verify CLI AI handoff export (Markdown + JSON)
+    r_ai = _run_cli("ledger.py", "export-ai", "--run-dir", str(rd), "--format", "md")
+    assert r_ai.returncode == 0 and "<handoff_instructions>" in r_ai.stdout and "<evidence_catalog" in r_ai.stdout
+    r_ai_j = _run_cli("ledger.py", "export-ai", "--run-dir", str(rd), "--format", "json")
+    assert r_ai_j.returncode == 0 and json.loads(r_ai_j.stdout)["schema"] == "deep-intel-curator.ai-handoff/v1"
+
     r_vis = _run_cli("visualizer.py", "render", "--run-dir", str(rd), "--style", "paper", "--theme", "system")
     assert r_vis.returncode == 0, r_vis.stderr
     meta = json.loads(r_vis.stdout)
+    assert meta["process_sections_relocated"] is True
     assert meta["appendix_relocated"] is True
 
     html_txt = (rd / "report_visual.html").read_text(encoding="utf-8")
     # Embedded custom SVG favicon
     assert '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,' in html_txt
     assert "%23E05536" in html_txt
-    # Viewport-adaptive fluid typography & wide container for large displays
-    assert "--base-fs: clamp(" in html_txt
-    assert "--page-max: min(90vw, 1920px);" in html_txt
-    # Interactive Page Size adjuster (narrow/wide/full), Left/Right TOC swap, and 1-click TOC collapse
+    # Viewport-adaptive layout, Page Size, single-dot theme picker, AI export menu
+    assert "--base-fs: clamp(" in html_txt and "--page-max: min(90vw, 1920px);" in html_txt
+    assert 'id="theme-picker-btn"' in html_txt and 'id="theme-menu"' in html_txt
+    assert 'id="ai-export-btn"' in html_txt and "function exportAiHandoff(" in html_txt
     assert 'id="page-size-btn"' in html_txt and "function cyclePageWidth()" in html_txt
+    # Draggable TOC splitter & docked reopen button (no topbar TOC collapse button)
+    assert 'id="toc-splitter"' in html_txt and 'id="toc-reopen-dock"' in html_txt
+    assert 'id="toc-toggle-top"' not in html_txt
     assert 'id="toc-side-btn"' in html_txt and "function toggleTocSide()" in html_txt
     assert 'id="toc-collapse-btn"' in html_txt and "function toggleTocCollapse()" in html_txt
-    assert 'id="toc-toggle-top"' in html_txt
-    # Dedicated Visual Analytics tab (`图表`) with quadrant scatter, timeline, heatmap, and leaderboard
-    assert '<section id="view-visuals"' in html_txt
-    assert 'aria-label="Rule vs Semantic Score Quadrant"' in html_txt
-    assert 'aria-label="Publication Timeline"' in html_txt
-    assert 'aria-label="Perspective by Archetype Matrix"' in html_txt
-    assert 'aria-label="Source Family Leaderboard"' in html_txt
-    assert "function filterByMatrix(" in html_txt
-    # Report view is focused: no pipeline HOPS/metrics strip or moved appendix inside #view-report
+    # Report-content Visual Insights tab (`洞察`)
+    assert '<section id="view-insights"' in html_txt
+    assert 'aria-label="Report Section Depth"' in html_txt
+    assert 'aria-label="Report Key Concepts"' in html_txt
+    # Source analytics merged inside `信源` (`view-ledger`)
+    led_start = html_txt.index('<section id="view-ledger"')
+    led_end = html_txt.index('</section>', led_start)
+    led_section = html_txt[led_start:led_end]
+    for aria in ("Rule vs Semantic Score Quadrant", "Publication Timeline", "Perspective by Archetype Matrix", "Source Family Leaderboard"):
+        assert f'aria-label="{aria}"' in led_section
+    # Report view is focused: no pipeline HOPS, Counterevidence, blind spots, or bibliography inside #view-report
     rep_start = html_txt.index('<section id="view-report"')
     rep_end = html_txt.index('</section>', rep_start)
     rep_section = html_txt[rep_start:rep_end]
-    assert "需要持续追踪生产成本数据" in rep_section
+    assert "正文深度讨论" in rep_section
     assert "HOPS" not in rep_section
+    assert "分歧、争议与反面证据" not in rep_section
+    assert "信息盲区与后续追踪建议" not in rep_section
     assert "信息源评分排行榜与筛选透明表" not in rep_section
-    # Relocated metrics & appendix live inside #view-audit
+    # Relocated process sections & appendix live inside #view-audit
     aud_start = html_txt.index('<section id="view-audit"')
     aud_section = html_txt[aud_start:]
     assert "HOPS" in aud_section
+    assert "分歧、争议与反面证据" in aud_section
+    assert "信息盲区与后续追踪建议" in aud_section
     assert "信息源评分排行榜与筛选透明表" in aud_section
 
 

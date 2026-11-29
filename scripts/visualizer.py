@@ -4,15 +4,20 @@
 Transforms a verified deep-intel-curator run directory into a clean, zero-CDN,
 100% offline editorial web report (`report_visual.html`):
 
-- Viewport-adaptive fluid typography with 1-click Page Size switcher (标准 / 宽屏 / 铺满)
-- Content-first Report view with Left/Right switchable & 1-click collapsible outline TOC
-- Dedicated Visual Analytics tab (`图表`): Rule-vs-Semantic Quadrant Scatter, 5-Axis Perspective Radar,
-  Archetype Proportional Ring, 5x4 Perspective x Archetype Heatmap, Publication Timeline Histogram,
-  Screening Funnel, Top-12 Stacked Score Breakdown, and Source Family Leaderboard Table
-- Embedded custom Deep Intel Curator geometric SVG brand icon & offline browser tab favicon
-- 5 curated editorial themes: paper | swiss | nordic | sepia | mono (WCAG AA across Light & Dark)
-- Icon-only 3-way appearance control (Sun / Moon / System) with prefers-color-scheme sync
-- Floating [E#] citation previews, 1-click Markdown copy, `/` search shortcut, and offline CSV export
+- Viewport-adaptive fluid typography + 1-click Page Size switcher (标准 / 宽屏 / 铺满)
+- Focused Report view (`正文`) with Left/Right switchable, edge-collapsible, and
+  draggable-splitter TOC (vertical divider always sits cleanly between TOC & prose)
+- Report-Content Visual Analytics tab (`洞察`): Executive Takeaway Cards, Extracted
+  Quantitative Metrics, Report Section Depth & Citation Density SVG, Key Concepts &
+  Entities SVG, and Report Comparison Tables Hub
+- Unified Sources tab (`信源`): Source analytics (Rule-vs-Semantic Quadrant Scatter,
+  Archetype Donut, 5-Axis Radar, Clickable 5x4 Heatmap, Publication Timeline, Top-12
+  Score Bars, Source Family Leaderboard) + filterable Evidence Cards & CSV Export
+- Audit tab (`审计`): Screening Flow, relocated Counterevidence/Blind-Spots/Scope sections,
+  Drop Audit, Retrieval Hops, and raw bibliography appendices
+- Collapsible single-dot 5-Theme Picker (paper|swiss|nordic|sepia|mono) + Icon-only Light/Dark/System
+- Offline AI Handoff Export (`ai_handoff.md` / `ai_handoff.json` / Copy for AI)
+- Embedded custom Deep Intel Curator geometric SVG brand icon & browser tab favicon
 - Strict XSS escaping, safe JSON embedding, and http/https URL allowlist
 """
 from __future__ import annotations
@@ -37,6 +42,7 @@ from _common import (
     read_json,
     read_jsonl,
 )
+from ledger import build_ai_handoff
 from scorer import infer_source_archetype
 
 ensure_utf8_stdio()
@@ -54,7 +60,7 @@ DEFAULT_BRAND_ICON_SVG = (
     "</svg>"
 )
 
-# Headings that represent bibliography / scoring transparency appendices rather than core report prose
+# Bibliography / scoring transparency appendices -> Audit collapsible drawer
 APPENDIX_HEADING_RE = re.compile(
     r"^(?:"
     r"信息源评分排行榜与筛选透明表"
@@ -70,6 +76,18 @@ APPENDIX_HEADING_RE = re.compile(
     r"|references(?:\s+index)?"
     r"|dropped\s+sources?"
     r")(?:\s*[（(].*[）)])?$",
+    re.I,
+)
+
+# Skill-governance / research-process sections (counterevidence, blind spots, crawl gaps) -> Audit view
+PROCESS_HEADING_RE = re.compile(
+    r"(?:"
+    r"分歧[、,，]?争议与反面证据"
+    r"|反面证据|counterevidence"
+    r"|信息盲区|公开盲区|抓取边界"
+    r"|blind\s*spots?|gaps?\s*(?:&|and)\s*limitations?"
+    r"|红蓝对抗审校"
+    r")",
     re.I,
 )
 
@@ -94,6 +112,15 @@ ROLE_LABELS = {
     "community": "社区",
     "counterevidence": "反证",
 }
+
+CONCEPT_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "have", "has",
+    "not", "but", "can", "into", "over", "more", "than", "their", "they", "which", "when",
+    "will", "also", "been", "only", "new", "use", "using", "based", "high", "low", "model",
+    "models", "data", "system", "systems", "work", "paper", "report", "study", "analysis",
+    "true", "false", "none", "null", "http", "https", "www", "com", "org", "github", "arxiv",
+    "tldr", "tl", "dr", "2024", "2025", "2026", "2027", "vs", "via", "per", "all",
+})
 
 
 def _esc(val: Any) -> str:
@@ -139,39 +166,353 @@ def _estimate_reading_minutes(md_text: str) -> int:
     return max(1, int(math.ceil(mins)))
 
 
-def split_report_and_appendix(md_text: str) -> tuple[str, str]:
-    """Split substantive report prose from trailing/embedded bibliography & scoring appendices.
+def split_report_sections(md_text: str) -> tuple[str, str, str]:
+    """Split Markdown report into (core_report_md, process_review_md, appendix_md) per H2 section.
 
-    Operates per-H2 section so substantive sections appearing after a scoring table
-    (e.g. '信息盲区与后续追踪建议') remain in the main report view.
+    - core_report_md: Direct research findings shown in `正文`
+    - process_review_md: Skill-governance sections (counterevidence, blind spots, crawl gaps) -> `审计`
+    - appendix_md: Raw bibliography / scoring transparency tables -> `审计` collapsible drawer
     """
     lines = md_text.splitlines()
-    main_lines: list[str] = []
-    app_lines: list[str] = []
+    buckets: dict[str, list[str]] = {"main": [], "process": [], "appendix": []}
     in_code = False
-    in_appendix = False
+    target = "main"
 
     for line in lines:
         stripped = line.strip()
         if stripped.startswith("```"):
             in_code = not in_code
-            (app_lines if in_appendix else main_lines).append(line)
+            buckets[target].append(line)
             continue
         if not in_code:
             hm = re.match(r"^(#{1,4})\s+(.*)$", stripped)
             if hm and len(hm.group(1)) == 2:
                 heading_clean = re.sub(r"[`*_]", "", hm.group(2)).strip()
-                in_appendix = bool(APPENDIX_HEADING_RE.match(heading_clean))
-        (app_lines if in_appendix else main_lines).append(line)
+                if APPENDIX_HEADING_RE.match(heading_clean):
+                    target = "appendix"
+                elif PROCESS_HEADING_RE.search(heading_clean):
+                    target = "process"
+                else:
+                    target = "main"
+        buckets[target].append(line)
 
-    while main_lines and (not main_lines[-1].strip() or re.fullmatch(r"-{3,}|\*{3,}", main_lines[-1].strip())):
-        main_lines.pop()
+    for key in ("main", "process", "appendix"):
+        arr = buckets[key]
+        while arr and (not arr[-1].strip() or re.fullmatch(r"-{3,}|\*{3,}", arr[-1].strip())):
+            arr.pop()
 
-    return "\n".join(main_lines), "\n".join(app_lines).strip()
+    return (
+        "\n".join(buckets["main"]).strip(),
+        "\n".join(buckets["process"]).strip(),
+        "\n".join(buckets["appendix"]).strip(),
+    )
+
+
+def split_report_and_appendix(md_text: str) -> tuple[str, str]:
+    """Backward-compatible 2-tuple wrapper returning (core_report_md, relocated_meta_and_appendix_md)."""
+    main_md, proc_md, app_md = split_report_sections(md_text)
+    combined = "\n\n".join(p for p in (proc_md, app_md) if p.strip())
+    return main_md, combined
 
 
 # ---------------------------------------------------------------------------
-# Minimalist Tufte-Style Pure Inline SVG Visualizations (Zero CDN / Zero Gradients)
+# Report-Content Visual Analytics Extractors (For the `洞察` Tab!)
+# ---------------------------------------------------------------------------
+
+def _extract_tldr_cards(main_md: str, cards_by_id: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
+    """Extract structured core takeaway bullets from the report's TL;DR / Executive Summary section."""
+    items: list[dict[str, str]] = []
+    in_tldr = False
+    for ln in main_md.splitlines():
+        st = ln.strip()
+        hm = re.match(r"^##\s+(.*)$", st)
+        if hm:
+            if in_tldr:
+                break
+            if re.search(r"(?:TL;DR|核心结论|速览|Executive Summary)", hm.group(1), re.I):
+                in_tldr = True
+            continue
+        if not in_tldr:
+            continue
+        bm = re.match(r"^(?:[-*+]|\d+\.)\s+(.*)$", st)
+        if not bm:
+            continue
+        raw = bm.group(1).strip()
+        m_title = re.match(r"^\*\*([^*]+)\*\*\s*[：:]\s*(.*)$", raw)
+        if m_title:
+            head, body = m_title.group(1).strip(), m_title.group(2).strip()
+        else:
+            head, body = f"核心发现 {len(items) + 1}", raw
+        conf = ""
+        m_conf = re.search(r"[（(](高置信|中置信|低置信|High|Medium|Low)[）)]", head, re.I)
+        if m_conf:
+            conf = m_conf.group(1)
+            head = head.replace(m_conf.group(0), "").strip(" —-")
+        items.append({
+            "index": f"{len(items) + 1:02d}",
+            "title": head,
+            "confidence": conf,
+            "body_html": _render_inline_md(body, cards_by_id),
+        })
+        if len(items) >= 6:
+            break
+    return items
+
+
+def _extract_quant_highlights(main_md: str, toc_items: list[tuple[int, str, str]]) -> list[dict[str, str]]:
+    """Mine high-signal quantitative metrics (e.g. 5.48x, 65.0% -> 1.0%, +44.9, 1,400, 34.3 FPS) from report prose."""
+    metric_re = re.compile(
+        r"\*\*("
+        r"(?:\+?[\d,]+(?:\.\d+)?\s*(?:%|×|x|FPS|倍|个|篇|分|次|\+|万|亿|k\+?|M\+?)"
+        r"(?:\s*(?:→|->|至|/)\s*[\d,]+(?:\.\d+)?\s*(?:%|×|x|FPS)?)?)"
+        r"|(?:\d[\d,]*(?:\.\d+)?\s*(?:%|×|x)\s*(?:→|->)\s*\d[\d,]*(?:\.\d+)?\s*(?:%|×|x)?)"
+        r"|(?:1024-GPU|8×B200|\$\d+(?:/\$\d+)*)"
+        r")\*\*",
+        re.I,
+    )
+    anchor_by_heading = {h: a for _, a, h in toc_items}
+    cur_anchor = toc_items[0][1] if toc_items else ""
+    seen_vals: set[str] = set()
+    highlights: list[dict[str, str]] = []
+
+    for ln in main_md.splitlines():
+        st = ln.strip()
+        hm = re.match(r"^#{2,3}\s+(.*)$", st)
+        if hm:
+            cur_anchor = anchor_by_heading.get(hm.group(1).strip(), cur_anchor)
+            continue
+        if not st or st.startswith("---"):
+            continue
+        for m in metric_re.finditer(st):
+            val = re.sub(r"\s+", " ", m.group(1)).strip()
+            norm = val.lower().replace(" ", "")
+            if norm in seen_vals or len(val) > 22:
+                continue
+            # Extract the cleanest containing clause around the metric (no mid-word truncation)
+            clauses = [c.strip() for c in re.split(r"[。；;|]+", st) if c.strip()]
+            raw_clause = next((c for c in clauses if val in c), st)
+            ctx = re.sub(r"[|*`#]", "", raw_clause)
+            ctx = re.sub(r"\[E\d+(?:,\s*E\d+)*\]", "", ctx)
+            ctx = re.sub(r"\s+", " ", ctx).strip(" ，。,.;；:：-")
+            if len(ctx) > 72:
+                pos = ctx.find(val)
+                if pos > 30:
+                    cut = ctx[max(0, pos - 24): min(len(ctx), pos + len(val) + 38)]
+                    cut = re.sub(r"^[A-Za-z0-9_-]{1,12}\s+", "", cut)
+                    ctx = "…" + cut.strip(" ，。,.;；:：-")
+                else:
+                    ctx = ctx[:70].rstrip(" ，。,.;；:：-") + "…"
+            if len(ctx) < 8:
+                continue
+            seen_vals.add(norm)
+            cites = re.findall(r"\[(E\d+)\]", st[max(0, m.start() - 10): min(len(st), m.end() + 90)])
+            highlights.append({
+                "value": val,
+                "context": ctx[:68],
+                "cite": cites[0] if cites else "",
+                "anchor": cur_anchor,
+            })
+            if len(highlights) >= 8:
+                return highlights
+    return highlights
+
+
+def _analyze_report_sections(main_md: str, toc_items: list[tuple[int, str, str]]) -> list[dict[str, Any]]:
+    """Compute per-chapter character depth, citation count, and table count for SVG visualization."""
+    anchor_map = {h: a for _, a, h in toc_items}
+    sections: list[dict[str, Any]] = []
+    cur: dict[str, Any] | None = None
+    in_table = False
+
+    for ln in main_md.splitlines():
+        st = ln.strip()
+        hm = re.match(r"^(#{2,3})\s+(.*)$", st)
+        if hm:
+            lvl = len(hm.group(1))
+            title = hm.group(2).strip()
+            if lvl == 3 or (lvl == 2 and not any(t[0] == 3 for t in toc_items)):
+                cur = {
+                    "title": re.sub(r"^\d+\.\s*", "", title),
+                    "anchor": anchor_map.get(title, ""),
+                    "chars": 0,
+                    "cites": set(),
+                    "tables": 0,
+                }
+                sections.append(cur)
+                in_table = False
+            elif lvl == 2:
+                # Track top-level TL;DR if it has substantial content
+                if re.search(r"(?:TL;DR|核心结论|速览|Executive Summary)", title, re.I):
+                    cur = {
+                        "title": title,
+                        "anchor": anchor_map.get(title, ""),
+                        "chars": 0,
+                        "cites": set(),
+                        "tables": 0,
+                    }
+                    sections.append(cur)
+                    in_table = False
+            continue
+        if cur is None:
+            continue
+        if st.startswith("|") and "|" in st[1:]:
+            if not in_table:
+                cur["tables"] += 1
+                in_table = True
+        else:
+            in_table = False
+        cur["chars"] += len(re.sub(r"\s+", "", st))
+        for eid in re.findall(r"\[(E\d+)\]", st):
+            cur["cites"].add(eid)
+
+    return [
+        {
+            "title": s["title"],
+            "anchor": s["anchor"],
+            "chars": s["chars"],
+            "cite_count": len(s["cites"]),
+            "tables": s["tables"],
+        }
+        for s in sections
+        if s["chars"] > 40
+    ][:10]
+
+
+def _extract_top_concepts(main_md: str) -> list[tuple[str, int]]:
+    """Extract top technical/domain entities & concepts directly from the report prose."""
+    cleaned = re.sub(r"https?://\S+", " ", main_md)
+    cleaned = re.sub(r"\[E\d+(?:,\s*E\d+)*\]", " ", cleaned)
+    counts: Counter[str] = Counter()
+
+    # 1. Backticked code / project / paper identifiers (highest precision signal)
+    for m in re.findall(r"`([A-Za-z][A-Za-z0-9_./-]{1,28})`", cleaned):
+        tok = m.strip("`.,/")
+        short = tok.split("/")[-1] if "/" in tok else tok
+        if short.lower() not in CONCEPT_STOPWORDS and len(short) >= 2:
+            counts[short] += 3
+
+    # 2. Capitalized / CamelCase / Acronym domain terms (e.g. GPT-6, DeepMind, vLLM, RL, MCP, Agent, Skill)
+    for m in re.findall(r"\b(?:[A-Z][A-Za-z0-9-]{1,18}|[a-z]+[A-Z][A-Za-z0-9-]{1,16})\b", cleaned):
+        if m.lower() in CONCEPT_STOPWORDS or len(m) < 2:
+            continue
+        counts[m] += 1
+
+    # Merge case variants keeping the most recognizable casing
+    merged: dict[str, tuple[str, int]] = {}
+    for term, cnt in counts.most_common(60):
+        k = term.lower()
+        if k in merged:
+            best_lbl, prev = merged[k]
+            merged[k] = (best_lbl, prev + cnt)
+        else:
+            merged[k] = (term, cnt)
+
+    ranked = sorted(merged.values(), key=lambda x: (-x[1], x[0]))
+    return ranked[:10]
+
+
+def _extract_report_tables(main_md: str, cards_by_id: dict[str, dict[str, Any]], toc_items: list[tuple[int, str, str]]) -> list[dict[str, str]]:
+    """Collect all structured Markdown comparison tables from core report prose for the `洞察` hub."""
+    anchor_map = {h: a for _, a, h in toc_items}
+    tables: list[dict[str, str]] = []
+    cur_heading = "核心对比表"
+    cur_anchor = ""
+    buf: list[str] = []
+
+    def _flush() -> None:
+        nonlocal buf
+        if len(buf) >= 3:
+            tbl_md = "\n".join(buf)
+            tbl_html, _ = markdown_to_html(tbl_md, cards_by_id, anchor_prefix="ins-tbl")
+            if "<table" in tbl_html:
+                tables.append({
+                    "title": cur_heading,
+                    "anchor": cur_anchor,
+                    "html": tbl_html,
+                })
+        buf = []
+
+    for ln in main_md.splitlines():
+        st = ln.strip()
+        hm = re.match(r"^#{2,4}\s+(.*)$", st)
+        if hm:
+            _flush()
+            cur_heading = hm.group(1).strip()
+            cur_anchor = anchor_map.get(cur_heading, cur_anchor)
+            continue
+        if st.startswith("|") and "|" in st[1:]:
+            buf.append(ln)
+        else:
+            _flush()
+    _flush()
+    return tables
+
+
+def _svg_section_depth(sections: list[dict[str, Any]]) -> str:
+    """Horizontal bar + citation density SVG visualizing the report's topical weight & evidence depth."""
+    if not sections:
+        return '<p class="muted">暂无可解析的报告章节结构。</p>'
+    max_c = max(s["chars"] for s in sections) or 1
+    w = 760
+    row_h = 34
+    h = 26 + len(sections) * row_h + 10
+    bar_x = 240
+    bar_w = 390
+
+    parts = [
+        f'<svg viewBox="0 0 {w} {h}" class="chart-svg chart-wide" role="img" aria-label="Report Section Depth">',
+        f'<text x="{bar_x}" y="14" class="svg-muted">章节内容深度（点击跳转正文对应章节）</text>',
+        f'<text x="{w - 8}" y="14" text-anchor="end" class="svg-muted">字符 / 引用 / 表格</text>',
+    ]
+    for idx, s in enumerate(sections):
+        y = 26 + idx * row_h
+        bw = max(6.0, bar_w * (s["chars"] / max_c))
+        lbl = s["title"][:24] + ("…" if len(s["title"]) > 24 else "")
+        fill = "var(--accent)" if idx == 0 else "var(--ink)"
+        op = "0.88" if idx == 0 else "0.62"
+        anchor = _esc(s["anchor"])
+        meta_txt = f"{s['chars']}字 · {s['cite_count']}引" + (f" · {s['tables']}表" if s["tables"] else "")
+        parts.append(
+            f'<g class="svg-row" onclick="jumpToSection(\'{anchor}\')">'
+            f'<text x="{bar_x - 14}" y="{y + 14}" text-anchor="end" class="svg-label">{_esc(lbl)}</text>'
+            f'<rect x="{bar_x}" y="{y + 6}" width="{bar_w}" height="8" rx="2" fill="var(--surface)"/>'
+            f'<rect x="{bar_x}" y="{y + 6}" width="{bw:.1f}" height="8" rx="2" fill="{fill}" opacity="{op}"/>'
+            f'<text x="{w - 8}" y="{y + 14}" text-anchor="end" class="svg-muted">{_esc(meta_txt)}</text>'
+            f'</g>'
+        )
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def _svg_top_concepts(concepts: list[tuple[str, int]]) -> str:
+    """Clean horizontal bar SVG of top key entities / technologies discussed in the report."""
+    if not concepts:
+        return '<p class="muted">暂无提取到的高频核心实体。</p>'
+    max_v = max(v for _, v in concepts) or 1
+    w = 760
+    row_h = 28
+    h = 18 + len(concepts) * row_h + 6
+    bar_x = 165
+    bar_w = 505
+
+    parts = [f'<svg viewBox="0 0 {w} {h}" class="chart-svg chart-wide" role="img" aria-label="Report Key Concepts">']
+    for idx, (term, cnt) in enumerate(concepts):
+        y = 12 + idx * row_h
+        bw = max(6.0, bar_w * (cnt / max_v))
+        fill = "var(--accent)" if idx < 3 else "var(--ink)"
+        op = "0.88" if idx < 3 else "0.48"
+        parts.append(
+            f'<text x="{bar_x - 12}" y="{y + 12}" text-anchor="end" class="svg-label mono">{_esc(term)}</text>'
+            f'<rect x="{bar_x}" y="{y + 5}" width="{bar_w}" height="6" rx="2" fill="var(--surface)"/>'
+            f'<rect x="{bar_x}" y="{y + 5}" width="{bw:.1f}" height="6" rx="2" fill="{fill}" opacity="{op}"/>'
+            f'<text x="{bar_x + bar_w + 14}" y="{y + 12}" class="svg-num">{cnt}</text>'
+        )
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Source Analytics SVG Visualizations (Now Integrated in `信源` & `审计`)
 # ---------------------------------------------------------------------------
 
 def _svg_screening_flow(stages: list[tuple[str, int]]) -> str:
@@ -200,7 +541,6 @@ def _svg_screening_flow(stages: list[tuple[str, int]]) -> str:
 
 
 def _svg_archetype_donut(rows: list[tuple[str, int]]) -> str:
-    """Proportional donut ring + clean inline legend for the 4 universal source archetypes."""
     total = sum(v for _, v in rows)
     w, h = 420, 176
     cx, cy, r = 84, 88, 56
@@ -253,7 +593,6 @@ def _svg_archetype_donut(rows: list[tuple[str, int]]) -> str:
 
 
 def _svg_perspective_radar(rows: list[tuple[str, int]]) -> str:
-    """Clean 5-axis editorial pentagon radar chart for orthogonal perspective coverage."""
     n = len(rows) or 5
     max_v = max([v for _, v in rows] + [1])
     w, h = 420, 224
@@ -264,16 +603,13 @@ def _svg_perspective_radar(rows: list[tuple[str, int]]) -> str:
         return cx + math.cos(ang) * max_r * frac, cy + math.sin(ang) * max_r * frac
 
     parts = [f'<svg viewBox="0 0 {w} {h}" class="chart-svg" role="img" aria-label="Perspective Coverage">']
-    # Concentric grid polygons
     for frac in (0.33, 0.66, 1.0):
         pts = " ".join(f"{_pt(i, frac)[0]:.1f},{_pt(i, frac)[1]:.1f}" for i in range(n))
         parts.append(f'<polygon points="{pts}" fill="none" stroke="var(--line)" stroke-width="1"/>')
-    # Axis spokes
     for i in range(n):
         x2, y2 = _pt(i, 1.0)
         parts.append(f'<line x1="{cx}" y1="{cy}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="var(--line)" stroke-width="1"/>')
 
-    # Data polygon
     if sum(v for _, v in rows) > 0:
         dpts = []
         for i, (_, val) in enumerate(rows):
@@ -287,7 +623,6 @@ def _svg_perspective_radar(rows: list[tuple[str, int]]) -> str:
         for x, y in dpts:
             parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.5" fill="var(--accent)"/>')
 
-    # Axis labels + counts
     for i, (label, val) in enumerate(rows):
         ang = -math.pi / 2.0 + i * (2.0 * math.pi / n)
         lx = cx + math.cos(ang) * (max_r + 22)
@@ -307,7 +642,6 @@ def _svg_perspective_radar(rows: list[tuple[str, int]]) -> str:
 
 
 def _svg_score_quadrant(cards: list[dict[str, Any]]) -> str:
-    """Interactive Rule (0-50) vs Semantic (0-50) scatter plot with 70/85 grade diagonal lines."""
     if not cards:
         return '<p class="muted">暂无评分分布数据。</p>'
 
@@ -326,8 +660,6 @@ def _svg_score_quadrant(cards: list[dict[str, Any]]) -> str:
         f'<svg viewBox="0 0 {w} {h}" class="chart-svg chart-wide" role="img" aria-label="Rule vs Semantic Score Quadrant">',
         f'<rect x="{pl}" y="{pt}" width="{pw}" height="{ph}" fill="var(--surface)" fill-opacity="0.45" rx="3"/>',
     ]
-
-    # Grid lines at 10, 20, 30, 40, 50
     for tick in range(0, 51, 10):
         tx = _sx(tick)
         ty = _sy(tick)
@@ -338,7 +670,6 @@ def _svg_score_quadrant(cards: list[dict[str, Any]]) -> str:
             f'<text x="{pl - 10}" y="{ty + 4:.1f}" text-anchor="end" class="svg-muted">{tick}</text>'
         )
 
-    # Diagonal iso-score lines: rule + sem = 70 (A line) and 85 (S line)
     for thresh, lbl, color in ((70.0, "A (70)", "var(--muted)"), (85.0, "S (85)", "var(--accent)")):
         x1 = max(0.0, thresh - 50.0)
         y1 = thresh - x1
@@ -350,14 +681,12 @@ def _svg_score_quadrant(cards: list[dict[str, Any]]) -> str:
             f'<text x="{_sx(x1) + 6:.1f}" y="{_sy(y1) + 12:.1f}" class="svg-muted" fill="{color}">{lbl}</text>'
         )
 
-    # Axis titles
     parts.append(
         f'<text x="{pl + pw / 2:.1f}" y="{h - 6}" text-anchor="middle" class="svg-label">Python 规则初筛分 (0–50)</text>'
         f'<text x="16" y="{pt + ph / 2:.1f}" text-anchor="middle" class="svg-label" '
         f'transform="rotate(-90 16 {pt + ph / 2:.1f})">LLM 原文精读分 (0–50)</text>'
     )
 
-    # Points with deterministic label de-collision so clustered scores stay legible
     placed_labels: list[tuple[float, float]] = []
     offsets = [(8.0, 3.5), (8.0, -7.5), (-26.0, 3.5), (-26.0, -7.5), (8.0, 12.5), (-26.0, 12.5), (14.0, -14.0)]
     for c in sorted(cards, key=lambda item: (-float(item.get("total_score", 0)), str(item.get("evidence_id", "")))):
@@ -397,7 +726,6 @@ def _svg_score_quadrant(cards: list[dict[str, Any]]) -> str:
 
 
 def _svg_timeline_bars(cards: list[dict[str, Any]]) -> str:
-    """Publication timeline histogram across valid cards (grouped by YYYY-MM or YYYY-MM-DD)."""
     valid = [c for c in cards if c.get("grade") != "DROP"]
     dates = [str(c.get("published_at") or "").strip() for c in valid]
     iso_dates = [d[:10] for d in dates if re.match(r"^\d{4}-\d{2}-\d{2}", d)]
@@ -443,11 +771,7 @@ def _svg_timeline_bars(cards: list[dict[str, Any]]) -> str:
     return "\n".join(parts)
 
 
-def _html_heatmap_matrix(
-    valid_cards: list[dict[str, Any]],
-    card_arch: dict[str, str],
-) -> str:
-    """5 Perspectives x 4 Archetypes interactive coverage heatmap matrix."""
+def _html_heatmap_matrix(valid_cards: list[dict[str, Any]], card_arch: dict[str, str]) -> str:
     grid: dict[tuple[str, str], int] = Counter()
     for c in valid_cards:
         p = str(c.get("perspective", "domain_analysis"))
@@ -469,7 +793,7 @@ def _html_heatmap_matrix(
                 cells.append(
                     f'<td class="hm-cell hm-hit mono" '
                     f'style="background:color-mix(in srgb, var(--accent) {int(alpha * 100)}%, transparent)" '
-                    f'onclick="filterByMatrix(\'{_esc(a)}\', \'{_esc(p)}\')" title="点击在信源台账中筛选">{v}</td>'
+                    f'onclick="filterByMatrix(\'{_esc(a)}\', \'{_esc(p)}\')" title="点击筛选下方信源卡片">{v}</td>'
                 )
         rows_html.append(
             f'<tr><td><strong>{_esc(PERSPECTIVE_LABELS[p])}</strong></td>'
@@ -482,11 +806,7 @@ def _html_heatmap_matrix(
     )
 
 
-def _html_family_leaderboard(
-    valid_cards: list[dict[str, Any]],
-    card_arch: dict[str, str],
-) -> str:
-    """Aggregate summary table by independent source_family."""
+def _html_family_leaderboard(valid_cards: list[dict[str, Any]], card_arch: dict[str, str]) -> str:
     if not valid_cards:
         return '<p class="muted">暂无独立信源家族统计。</p>'
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -853,7 +1173,7 @@ def render_visual_report(
     ft_dir = run_dir / "fulltexts"
     ft_downloaded = len(list(ft_dir.glob("*.md"))) if ft_dir.exists() else ft_cnt
 
-    # 8 Rich Zero-CDN Visualizations & Analytical Matrices
+    # Source & Audit visualizations
     flow_svg = _svg_screening_flow([
         ("原始采集", max(len(raw_items), len(cards))),
         ("去重清洗", max(len(scored), len(cards))),
@@ -868,12 +1188,70 @@ def render_visual_report(
     bars_svg = _svg_top_scores(cards)
     family_table_html = _html_family_leaderboard(valid_cards, card_arch)
 
+    # Split Markdown: direct findings (`正文`) vs process/counterevidence/blind-spots (`审计`) vs bibliography (`审计`)
     cards_by_id = {c["evidence_id"]: c for c in cards if c.get("evidence_id")}
-    main_md, appendix_md = split_report_and_appendix(md_text)
+    main_md, process_md, appendix_md = split_report_sections(md_text)
     report_html, toc_items = markdown_to_html(main_md, cards_by_id, anchor_prefix="sec")
+    process_html, _ = markdown_to_html(process_md, cards_by_id, anchor_prefix="proc") if process_md else ("", [])
     appendix_html, _ = markdown_to_html(appendix_md, cards_by_id, anchor_prefix="app") if appendix_md else ("", [])
     if not report_html.strip():
         report_html = '<p class="muted">暂无正文内容，请先完成 report.md 撰写。</p>'
+
+    # Report-Content Visual Analytics for the `洞察` tab (100% about report content!)
+    tldr_cards = _extract_tldr_cards(main_md, cards_by_id)
+    quant_highlights = _extract_quant_highlights(main_md, toc_items)
+    section_stats = _analyze_report_sections(main_md, toc_items)
+    top_concepts = _extract_top_concepts(main_md)
+    report_tables = _extract_report_tables(main_md, cards_by_id, toc_items)
+
+    section_depth_svg = _svg_section_depth(section_stats)
+    concepts_svg = _svg_top_concepts(top_concepts)
+
+    tldr_cards_html = ""
+    if tldr_cards:
+        parts = []
+        for tc in tldr_cards:
+            conf_tag = f'<span class="ins-conf">{_esc(tc["confidence"])}</span>' if tc["confidence"] else ""
+            parts.append(
+                f'<article class="ins-card">'
+                f'<div class="ins-card-head"><span class="ins-idx mono">{tc["index"]}</span>{conf_tag}</div>'
+                f'<h3 class="ins-card-title">{_esc(tc["title"])}</h3>'
+                f'<p class="ins-card-body">{tc["body_html"]}</p>'
+                f'</article>'
+            )
+        tldr_cards_html = f'<div class="block"><h2 class="block-title">核心论点速览</h2><div class="ins-grid">{"".join(parts)}</div></div>'
+
+    quant_html = ""
+    if quant_highlights:
+        q_items = []
+        for q in quant_highlights:
+            cite_span = f'<span class="mono ins-q-cite">[{_esc(q["cite"])}]</span>' if q["cite"] else ""
+            q_items.append(
+                f'<button type="button" class="kpi-card kpi-click" onclick="jumpToSection(\'{_esc(q["anchor"])}\')">'
+                f'<div class="kpi-val mono">{_esc(q["value"])}</div>'
+                f'<div class="kpi-sub">{_esc(q["context"])} {cite_span}</div>'
+                f'</button>'
+            )
+        quant_html = f'<div class="block"><div class="block-head"><h2 class="block-title">报告关键量化指标</h2><span class="block-hint">自动提炼自报告正文，点击跳转对应章节</span></div><div class="kpi-grid kpi-quant">{"".join(q_items)}</div></div>'
+
+    tables_hub_html = ""
+    if report_tables:
+        t_blocks = []
+        for rt in report_tables:
+            jump_btn = f'<button type="button" class="link-btn" onclick="jumpToSection(\'{_esc(rt["anchor"])}\')">定位正文 →</button>' if rt["anchor"] else ""
+            t_blocks.append(
+                f'<div class="hub-tbl">'
+                f'<div class="block-head"><h3 class="hub-tbl-title">{_esc(rt["title"])}</h3>{jump_btn}</div>'
+                f'{rt["html"]}'
+                f'</div>'
+            )
+        tables_hub_html = f'<div class="block"><h2 class="block-title">报告核心对比矩阵汇总 ({len(report_tables)})</h2>{"".join(t_blocks)}</div>'
+
+    # AI Handoff package (embedded offline for 1-click download/copy for downstream AI agents)
+    handoff_pkg = build_ai_handoff(run_dir, report_path=md_path if md_path.exists() else None)
+    ai_handoff_md = handoff_pkg["markdown_handoff"]
+    ai_handoff_json = {k: v for k, v in handoff_pkg.items() if k != "markdown_handoff"}
+    slug_safe = re.sub(r"[^a-zA-Z0-9_-]+", "_", manifest.get("run_id") or run_dir.name).strip("_")[:48] or "report"
 
     read_mins = _estimate_reading_minutes(main_md) if main_md.strip() else 1
     byline_parts = [p for p in (anchor_date, f"约 {read_mins} 分钟阅读") if p]
@@ -901,9 +1279,12 @@ def render_visual_report(
         cls = "toc-sub" if lvl == 3 else "toc-link"
         toc_links.append(f'<a href="#{anchor}" class="{cls}" data-toc="{anchor}" title="{_esc(heading)}">{_esc(heading)}</a>')
 
+    toc_splitter_html = ""
     toc_aside_html = ""
+    toc_reopen_html = ""
     reading_cls = "reading-layout"
     if toc_links:
+        toc_splitter_html = '<div id="toc-splitter" class="toc-splitter" role="separator" aria-orientation="vertical" title="拖动调整目录宽度（双击恢复默认）"></div>'
         toc_aside_html = (
             '<aside id="toc-rail" class="toc-rail">'
             '<div class="toc-head-bar">'
@@ -919,6 +1300,12 @@ def render_visual_report(
             '</div>'
             f'<nav id="toc-nav">{"".join(toc_links)}</nav>'
             '</aside>'
+        )
+        toc_reopen_html = (
+            '<button id="toc-reopen-dock" class="toc-reopen-dock" type="button" title="展开目录" aria-label="展开目录" onclick="toggleTocCollapse()">'
+            '<svg class="icon-svg" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="14" y2="12"/><line x1="4" y1="18" x2="17" y2="18"/></svg>'
+            '<span>目录</span>'
+            '</button>'
         )
     else:
         reading_cls = "reading-layout reading-single"
@@ -1009,6 +1396,16 @@ def render_visual_report(
         )
         disc_block_html = f'<div class="block disc-block"><h2 class="block-title">动态寻源 ({len(discovered_platforms)})</h2><div class="disc-list">{disc_tags}</div></div>'
 
+    process_block_html = ""
+    if process_html.strip():
+        process_block_html = (
+            '<div class="block audit-prose">'
+            '<div class="block-head"><h2 class="block-title">争议反证、盲区与运行边界（调研治理记录）</h2>'
+            '<span class="block-hint">已从正文页剥离，便于核验反面证据与信息缺口</span></div>'
+            f'<div class="prose audit-prose-inner">{process_html}</div>'
+            '</div>'
+        )
+
     appendix_block_html = ""
     if appendix_html.strip():
         appendix_block_html = (
@@ -1066,7 +1463,7 @@ def render_visual_report(
     )
 
     page_html = f"""<!DOCTYPE html>
-<html lang="zh-CN" data-style="{_esc(style_val)}" data-mode="{_esc(mode_val)}" data-scheme="{_esc(init_scheme)}" data-width="wide" data-toc-side="right" data-toc-collapsed="false">
+<html lang="zh-CN" data-style="{_esc(style_val)}" data-mode="{_esc(mode_val)}" data-scheme="{_esc(init_scheme)}" data-width="wide" data-toc-side="right" data-toc-collapsed="false" data-active-tab="report">
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
@@ -1226,11 +1623,12 @@ def render_visual_report(
   * {{ box-sizing: border-box; }}
   :focus-visible {{ outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius); }}
 
-  /* Viewport-Adaptive Fluid Scale + 3 Adjustable Page Sizes (narrow / wide / full) */
+  /* Viewport-Adaptive Fluid Scale + 3 Adjustable Page Sizes + Resizable TOC Width */
   html {{
     --base-fs: clamp(15.5px, 0.52vw + 9.2px, 24px);
     --page-max: min(90vw, 1920px);
     --prose-max: 68rem;
+    --toc-w: 280px;
     font-size: var(--base-fs);
     scroll-behavior: smooth;
   }}
@@ -1260,10 +1658,10 @@ def render_visual_report(
     -webkit-font-smoothing: antialiased;
     transition: background-color 0.16s ease, color 0.16s ease;
   }}
+  body.is-resizing {{ cursor: col-resize; user-select: none; }}
   .mono {{ font-family: var(--font-mono); font-variant-numeric: tabular-nums; }}
   .muted {{ color: var(--muted); }}
 
-  /* Subtle 2px flat reading progress line */
   .progress-line {{
     position: fixed; top: 0; left: 0; height: 2px; width: 0%; z-index: 150;
     background: var(--accent); transition: width 0.1s linear;
@@ -1300,21 +1698,57 @@ def render_visual_report(
   .tab-btn:hover {{ color: var(--ink); }}
   .tab-btn.active {{ color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }}
 
-  /* Minimal Icon & Swatch Controls (Zero Clutter) */
-  .controls {{ display: flex; align-items: center; gap: 0.55rem; }}
-  .swatch-group {{ display: flex; align-items: center; gap: 0.4rem; padding-right: 0.55rem; border-right: 1px solid var(--line); }}
-  .swatch {{
-    width: 0.78rem; height: 0.78rem; min-width: 12px; min-height: 12px;
-    border-radius: 50%; padding: 0; cursor: pointer;
-    border: 1px solid var(--line-strong); transition: transform 0.12s, box-shadow 0.12s;
+  /* Ultra-Minimal Topbar Controls: Single-Dot Theme Popover + Scheme + Size + AI Export + Print */
+  .controls {{ display: flex; align-items: center; gap: 0.5rem; position: relative; }}
+  .pop-wrap {{ position: relative; display: inline-flex; align-items: center; }}
+  .theme-trigger {{
+    width: 1.85rem; height: 1.85rem; min-width: 28px; min-height: 28px;
+    border: 1px solid var(--line); background: transparent; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;
+    transition: border-color 0.14s, background-color 0.14s;
   }}
-  .swatch:hover {{ transform: scale(1.16); }}
-  .swatch.active {{ box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--ink); }}
+  .theme-trigger:hover, .theme-trigger.open {{ border-color: var(--line-strong); background: var(--surface); }}
+  .theme-dot-cur {{
+    width: 0.78rem; height: 0.78rem; min-width: 12px; min-height: 12px;
+    border-radius: 50%; display: block; border: 1px solid rgba(128,128,128,0.35);
+  }}
+  .menu-popover {{
+    position: absolute; top: calc(100% + 8px); right: 0; z-index: 220;
+    background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--radius);
+    padding: 0.45rem; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.16);
+    display: none; min-width: 11rem;
+  }}
+  .menu-popover.open {{ display: block; }}
+  .theme-menu {{ min-width: 8.6rem; display: none; flex-direction: column; gap: 0.15rem; }}
+  .theme-menu.open {{ display: flex; }}
+  .theme-opt {{
+    border: none; background: transparent; color: var(--ink-2); width: 100%;
+    padding: 0.42rem 0.55rem; border-radius: var(--radius); cursor: pointer;
+    display: flex; align-items: center; gap: 0.55rem; font-size: 0.82rem; text-align: left;
+  }}
+  .theme-opt:hover {{ background: var(--surface); color: var(--ink); }}
+  .theme-opt.active {{ background: var(--surface); color: var(--ink); font-weight: 600; }}
+  .swatch {{
+    width: 0.75rem; height: 0.75rem; min-width: 12px; min-height: 12px;
+    border-radius: 50%; flex: 0 0 auto; border: 1px solid var(--line-strong);
+  }}
   .sw-paper {{ background: #B44329; }}
   .sw-swiss {{ background: #0052CC; }}
   .sw-nordic {{ background: #2A6B66; }}
   .sw-sepia {{ background: #A67843; }}
   .sw-mono {{ background: conic-gradient(#181818 0 180deg, #E5E5E5 180deg 360deg); }}
+
+  .ai-menu {{ min-width: 13.5rem; display: none; flex-direction: column; gap: 0.15rem; }}
+  .ai-menu.open {{ display: flex; }}
+  .ai-opt {{
+    border: none; background: transparent; color: var(--ink-2); width: 100%;
+    padding: 0.46rem 0.62rem; border-radius: var(--radius); cursor: pointer;
+    display: flex; flex-direction: column; align-items: flex-start; gap: 0.08rem;
+    font-size: 0.82rem; text-align: left;
+  }}
+  .ai-opt:hover {{ background: var(--surface); color: var(--ink); }}
+  .ai-opt strong {{ font-weight: 600; color: var(--ink); }}
+  .ai-opt small {{ font-size: 0.72rem; color: var(--muted); }}
 
   .scheme-switch {{
     display: inline-flex; align-items: center; padding: 2px;
@@ -1336,10 +1770,9 @@ def render_visual_report(
     transition: color 0.14s, border-color 0.14s, background-color 0.14s;
   }}
   .icon-solo:hover {{ color: var(--ink); border-color: var(--line-strong); }}
-  .icon-solo.is-active {{ color: var(--ink); border-color: var(--line-strong); background: var(--surface); }}
+  .icon-solo.is-active, .icon-solo.open {{ color: var(--ink); border-color: var(--line-strong); background: var(--surface); }}
   .icon-svg {{ width: 0.9rem; height: 0.9rem; min-width: 14px; min-height: 14px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }}
 
-  /* Subtle ephemeral feedback toast */
   .ui-toast {{
     position: fixed; left: 50%; bottom: 1.8rem; transform: translateX(-50%) translateY(8px);
     z-index: 260; background: var(--ink); color: var(--bg);
@@ -1356,32 +1789,75 @@ def render_visual_report(
     transition: max-width 0.18s ease;
   }}
 
-  /* Views */
   .view {{ display: none; }}
   .view.active {{ display: block; }}
 
-  /* Focused Editorial Report View + Left/Right & Collapsible TOC */
+  /* Focused Editorial Report View + Draggable Center Splitter + Bug-Free Collapsible TOC */
   .reading-layout {{
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(220px, 18vw, 360px);
-    gap: clamp(32px, 4.2vw, 84px);
+    grid-template-columns: minmax(0, 1fr) 16px var(--toc-w);
+    gap: 0 clamp(14px, 1.8vw, 32px);
     align-items: start;
   }}
+  .reading-layout .prose {{ order: 1; min-width: 0; max-width: var(--prose-max); width: 100%; }}
+  .reading-layout .toc-splitter {{ order: 2; }}
+  .reading-layout .toc-rail {{ order: 3; }}
+
   html[data-toc-side="left"] .reading-layout:not(.reading-single) {{
-    grid-template-columns: clamp(220px, 18vw, 360px) minmax(0, 1fr);
+    grid-template-columns: var(--toc-w) 16px minmax(0, 1fr);
   }}
-  html[data-toc-side="left"] .toc-rail {{ order: -1; }}
-  html[data-toc-collapsed="true"] .reading-layout {{
-    grid-template-columns: minmax(0, var(--prose-max));
-    justify-content: center;
-  }}
-  html[data-toc-collapsed="true"] .toc-rail {{ display: none; }}
+  html[data-toc-side="left"] .reading-layout .toc-rail {{ order: 1; }}
+  html[data-toc-side="left"] .reading-layout .toc-splitter {{ order: 2; }}
+  html[data-toc-side="left"] .reading-layout .prose {{ order: 3; }}
+
+  /* Strict specificity override so collapsing works identically on BOTH left & right sides */
+  html[data-toc-collapsed="true"] .reading-layout,
+  html[data-toc-collapsed="true"][data-toc-side="left"] .reading-layout:not(.reading-single),
   .reading-layout.reading-single {{
-    grid-template-columns: minmax(0, var(--prose-max));
+    grid-template-columns: minmax(0, var(--prose-max)) !important;
     justify-content: center;
+  }}
+  html[data-toc-collapsed="true"] .toc-rail,
+  html[data-toc-collapsed="true"] .toc-splitter {{
+    display: none !important;
   }}
 
-  .prose {{ min-width: 0; max-width: var(--prose-max); }}
+  /* Draggable Vertical Divider Strictly Between TOC & Prose */
+  .toc-splitter {{
+    position: sticky; top: 4.8rem;
+    height: calc(100vh - 7.5rem); min-height: 220px;
+    cursor: col-resize;
+    display: flex; align-items: stretch; justify-content: center;
+    touch-action: none;
+  }}
+  .toc-splitter::after {{
+    content: "";
+    width: 1.5px; height: 100%;
+    background: var(--line);
+    border-radius: 2px;
+    transition: background-color 0.14s, width 0.14s;
+  }}
+  .toc-splitter:hover::after,
+  body.is-resizing .toc-splitter::after {{
+    width: 3px;
+    background: var(--accent);
+  }}
+
+  /* Edge-Docked Expand TOC Button (Appears Right Where TOC Collapsed) */
+  .toc-reopen-dock {{
+    position: fixed; top: 5rem; right: 14px; z-index: 95;
+    display: none; align-items: center; gap: 0.35rem;
+    padding: 0.42rem 0.68rem;
+    border: 1px solid var(--line-strong); border-radius: var(--radius);
+    background: var(--bg); color: var(--muted);
+    font-size: 0.78rem; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.10);
+    transition: color 0.14s, border-color 0.14s, background-color 0.14s;
+  }}
+  .toc-reopen-dock:hover {{ color: var(--ink); border-color: var(--accent); background: var(--surface); }}
+  html[data-toc-side="left"] .toc-reopen-dock {{ left: 14px; right: auto; }}
+  html[data-active-tab="report"][data-toc-collapsed="true"] .toc-reopen-dock {{ display: inline-flex; }}
+
   .article-header {{
     padding-bottom: 1.35rem;
     margin-bottom: 2rem;
@@ -1444,8 +1920,8 @@ def render_visual_report(
   }}
   .link-btn:hover {{ text-decoration: underline; }}
 
-  /* Quiet Outline TOC with Side-Swap & Collapse Controls */
-  .toc-rail {{ position: sticky; top: 4.8rem; max-height: calc(100vh - 6.2rem); overflow-y: auto; }}
+  /* Quiet Outline TOC (No Duplicate Outer Vertical Line; Active Bar Hugs Center Splitter) */
+  .toc-rail {{ position: sticky; top: 4.8rem; max-height: calc(100vh - 6.2rem); overflow-y: auto; min-width: 0; }}
   .toc-head-bar {{
     display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
     margin-bottom: 0.6rem; padding-bottom: 0.42rem; border-bottom: 1px solid var(--line);
@@ -1461,13 +1937,13 @@ def render_visual_report(
   .toc-act-btn:hover {{ color: var(--ink); background: var(--surface); border-color: var(--line); }}
   .toc-link, .toc-sub {{
     display: block; text-decoration: none; color: var(--muted); font-size: 0.84rem; line-height: 1.55;
-    padding: 0.28rem 0 0.28rem 0.72rem; border-left: 1.5px solid var(--line);
+    padding: 0.28rem 0.55rem; border-radius: var(--radius);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    transition: color 0.14s, border-color 0.14s;
+    transition: color 0.14s, background-color 0.14s;
   }}
-  .toc-sub {{ padding-left: 1.35rem; font-size: 0.8rem; }}
-  .toc-link:hover, .toc-sub:hover {{ color: var(--ink); }}
-  .toc-link.is-active, .toc-sub.is-active {{ color: var(--ink); border-left-color: var(--accent); font-weight: 600; }}
+  .toc-sub {{ padding-left: 1.25rem; font-size: 0.8rem; }}
+  .toc-link:hover, .toc-sub:hover {{ color: var(--ink); background: var(--surface); }}
+  .toc-link.is-active, .toc-sub.is-active {{ color: var(--ink); background: var(--accent-soft); font-weight: 600; }}
 
   /* Understated Citation Refs & Marks */
   .cite-ref {{
@@ -1494,22 +1970,62 @@ def render_visual_report(
   .pop-meta {{ font-size: 0.76rem; color: var(--muted); }}
   .pop-fact {{ font-size: 0.8rem; color: var(--ink-2); line-height: 1.55; margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--line); }}
 
-  /* Visual Analytics Tab (`图表`) */
+  /* Report-Content Visual Analytics Tab (`洞察`) */
+  .ins-grid {{
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+    gap: 1rem;
+  }}
+  .ins-card {{
+    padding: 1.15rem 1.25rem;
+    border: 1px solid var(--line);
+    border-top: 2.5px solid var(--accent);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }}
+  .ins-card-head {{ display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }}
+  .ins-idx {{ font-size: 0.78rem; font-weight: 700; color: var(--accent); }}
+  .ins-conf {{ font-size: 0.72rem; color: var(--muted); border: 1px solid var(--line-strong); padding: 0.05rem 0.42rem; border-radius: 999px; }}
+  .ins-card-title {{ margin: 0 0 0.5rem; font-size: 0.98rem; font-weight: 650; line-height: 1.4; color: var(--ink); }}
+  .ins-card-body {{ margin: 0; font-size: 0.86rem; line-height: 1.65; color: var(--ink-2); }}
+  .ins-q-cite {{ color: var(--accent); margin-left: 0.25rem; }}
+
+  .hub-tbl {{ margin-bottom: 1.8rem; }}
+  .hub-tbl:last-child {{ margin-bottom: 0; }}
+  .hub-tbl-title {{ margin: 0; font-size: 0.95rem; font-weight: 650; color: var(--ink); }}
+
+  /* KPI Grid & Source Visuals Drawer inside `信源` */
   .kpi-grid {{
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
     gap: 0.85rem;
-    margin-bottom: 2rem;
+    margin-bottom: 1.5rem;
   }}
+  .kpi-quant {{ grid-template-columns: repeat(auto-fit, minmax(13.5rem, 1fr)); }}
   .kpi-card {{
     padding: 0.95rem 1.05rem;
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--surface);
+    text-align: left;
   }}
+  .kpi-click {{ cursor: pointer; transition: border-color 0.14s, transform 0.12s; }}
+  .kpi-click:hover {{ border-color: var(--accent); transform: translateY(-1px); }}
   .kpi-lbl {{ font-size: 0.76rem; color: var(--muted); margin-bottom: 0.25rem; }}
-  .kpi-val {{ font-size: 1.45rem; font-weight: 700; color: var(--ink); line-height: 1.2; }}
-  .kpi-sub {{ font-size: 0.72rem; color: var(--muted); margin-top: 0.2rem; }}
+  .kpi-val {{ font-size: 1.4rem; font-weight: 700; color: var(--ink); line-height: 1.25; }}
+  .kpi-sub {{ font-size: 0.74rem; color: var(--muted); margin-top: 0.25rem; line-height: 1.45; }}
+
+  .src-charts-drawer {{
+    margin-bottom: 1.8rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 0.85rem 1.15rem;
+  }}
+  .src-charts-drawer > summary {{
+    cursor: pointer; user-select: none; font-size: 0.86rem; font-weight: 650; color: var(--ink);
+    list-style-position: inside;
+  }}
+  .src-charts-drawer[open] > summary {{ margin-bottom: 1.35rem; padding-bottom: 0.65rem; border-bottom: 1px solid var(--line); }}
 
   .audit-summary {{ padding-bottom: 1.4rem; margin-bottom: 1.8rem; border-bottom: 1px solid var(--line); }}
   .kicker {{
@@ -1521,16 +2037,17 @@ def render_visual_report(
     font-size: 0.86rem; color: var(--muted);
   }}
   .metric-strip strong {{ color: var(--ink); font-weight: 650; margin-left: 0.35rem; font-variant-numeric: tabular-nums; }}
+  .audit-prose-inner {{ max-width: none; }}
+  .audit-prose-inner h2 {{ font-size: 1.16rem; margin-top: 1.4rem; }}
+  .audit-prose-inner h2:first-child {{ margin-top: 0.2rem; }}
 
   .block {{ padding: 0 0 2rem; margin-bottom: 2rem; border-bottom: 1px solid var(--line); }}
-  .block:last-child {{ border-bottom: none; margin-bottom: 0; }}
+  .block:last-child {{ border-bottom: none; margin-bottom: 0; padding-bottom: 0; }}
   .block-head {{ display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.9rem; }}
-  .block-title {{ font-size: 0.84rem; font-weight: 650; letter-spacing: 0.04em; color: var(--ink); margin: 0 0 0.9rem; }}
+  .block-title {{ font-size: 0.86rem; font-weight: 650; letter-spacing: 0.04em; color: var(--ink); margin: 0 0 0.9rem; }}
   .block-head .block-title {{ margin-bottom: 0; }}
   .block-hint {{ font-size: 0.76rem; color: var(--muted); }}
   .cols-2 {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(24px, 3vw, 52px); }}
-  .grade-line {{ margin-top: 0.9rem; font-size: 0.84rem; color: var(--muted); display: flex; gap: 1.25rem; flex-wrap: wrap; }}
-  .grade-line strong {{ color: var(--ink); margin-left: 0.3rem; }}
   .chart-svg {{ width: 100%; height: auto; display: block; }}
   .chart-wide {{ max-width: 58rem; }}
   .svg-label {{ fill: var(--ink-2); font-size: 11.5px; }}
@@ -1544,7 +2061,6 @@ def render_visual_report(
   .svg-dot:hover circle {{ stroke: var(--ink); stroke-width: 2; }}
   .svg-dot:hover .svg-dot-lbl {{ fill: var(--accent); font-weight: 600; }}
 
-  /* Heatmap Table */
   .hm-table td.hm-cell {{ text-align: right; font-weight: 600; border-radius: 2px; }}
   .hm-table td.hm-zero {{ color: var(--muted); opacity: 0.45; }}
   .hm-table td.hm-hit {{ cursor: pointer; color: var(--ink); transition: outline 0.12s; }}
@@ -1556,7 +2072,6 @@ def render_visual_report(
   .appendix-body h2 {{ font-size: 1.05rem; margin: 1.4rem 0 0.6rem; color: var(--ink); }}
   .appendix-body h3 {{ font-size: 0.94rem; margin: 1.1rem 0 0.45rem; color: var(--ink-2); }}
 
-  /* Crisp Publication Tables (Prose + Visuals + Audit) */
   .table-wrap {{
     overflow-x: auto; margin: 1.15rem 0;
     border: 1px solid var(--line); border-radius: var(--radius);
@@ -1572,7 +2087,7 @@ def render_visual_report(
   }}
   td.num, th.num {{ text-align: right; }}
 
-  /* Minimal Evidence Ledger */
+  /* Evidence Ledger */
   .toolbar {{
     display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem;
     padding-bottom: 0.95rem; margin-bottom: 0.4rem; border-bottom: 1px solid var(--line);
@@ -1641,8 +2156,8 @@ def render_visual_report(
   .back-top:hover {{ color: var(--ink); border-color: var(--ink); }}
 
   @media (max-width: 1024px) {{
-    .reading-layout, html[data-toc-side="left"] .reading-layout:not(.reading-single) {{ grid-template-columns: 1fr; }}
-    .toc-rail {{ display: none; }}
+    .reading-layout, html[data-toc-side="left"] .reading-layout:not(.reading-single) {{ grid-template-columns: 1fr !important; }}
+    .toc-rail, .toc-splitter, .toc-reopen-dock {{ display: none !important; }}
     .prose {{ max-width: none; }}
     .cols-2 {{ grid-template-columns: 1fr; gap: 1.6rem; }}
   }}
@@ -1650,16 +2165,15 @@ def render_visual_report(
     .topbar-inner {{ padding: 0 12px; gap: 6px; }}
     .brand-name {{ display: none; }}
     .nav-tabs {{ gap: 12px; }}
-    .swatch-group {{ gap: 4px; padding-right: 5px; }}
     .page {{ padding: 20px 14px 56px; }}
     .ctrl-search {{ margin-left: 0; width: 100%; }}
   }}
   @media print {{
     html {{ font-size: 13.5px; }}
-    .topbar, .progress-line, .toc-rail, .toolbar, .cite-popover, .back-top, .copy-btn, .report-foot, .ui-toast {{ display: none !important; }}
+    .topbar, .progress-line, .toc-rail, .toc-splitter, .toc-reopen-dock, .toolbar, .cite-popover, .back-top, .copy-btn, .report-foot, .ui-toast {{ display: none !important; }}
     .view {{ display: none !important; }}
     .view.active {{ display: block !important; }}
-    .reading-layout {{ display: block; }}
+    .reading-layout {{ display: block !important; }}
     .prose {{ max-width: none; }}
     .page {{ max-width: none; padding: 0; }}
     .ev-row {{ break-inside: avoid; }}
@@ -1679,18 +2193,24 @@ def render_visual_report(
     </button>
     <div class="nav-tabs" role="tablist">
       <button class="tab-btn active" data-tab="report" onclick="switchTab('report', this)">正文</button>
-      <button class="tab-btn" data-tab="visuals" onclick="switchTab('visuals', this)">图表</button>
+      <button class="tab-btn" data-tab="insights" onclick="switchTab('insights', this)">洞察</button>
       <button class="tab-btn" data-tab="ledger" onclick="switchTab('ledger', this)">信源</button>
       <button class="tab-btn" data-tab="audit" onclick="switchTab('audit', this)">审计</button>
     </div>
     <div class="controls">
-      <div class="swatch-group" role="group" aria-label="Theme style">
-        <button class="swatch sw-paper" data-style-opt="paper" title="报刊" aria-label="报刊" onclick="setStyle('paper')"></button>
-        <button class="swatch sw-swiss" data-style-opt="swiss" title="瑞士" aria-label="瑞士" onclick="setStyle('swiss')"></button>
-        <button class="swatch sw-nordic" data-style-opt="nordic" title="北欧" aria-label="北欧" onclick="setStyle('nordic')"></button>
-        <button class="swatch sw-sepia" data-style-opt="sepia" title="宣纸" aria-label="宣纸" onclick="setStyle('sepia')"></button>
-        <button class="swatch sw-mono" data-style-opt="mono" title="黑白" aria-label="黑白" onclick="setStyle('mono')"></button>
+      <div class="pop-wrap">
+        <button id="theme-picker-btn" class="theme-trigger" type="button" title="切换配色主题" aria-label="切换配色主题" aria-expanded="false" onclick="togglePopover('theme-menu', this)">
+          <span id="theme-dot-cur" class="theme-dot-cur sw-{_esc(style_val)}"></span>
+        </button>
+        <div id="theme-menu" class="menu-popover theme-menu" role="menu" aria-label="Theme style">
+          <button type="button" class="theme-opt" data-style-opt="paper" onclick="setStyle('paper', true)"><span class="swatch sw-paper"></span><span>报刊</span></button>
+          <button type="button" class="theme-opt" data-style-opt="swiss" onclick="setStyle('swiss', true)"><span class="swatch sw-swiss"></span><span>瑞士</span></button>
+          <button type="button" class="theme-opt" data-style-opt="nordic" onclick="setStyle('nordic', true)"><span class="swatch sw-nordic"></span><span>北欧</span></button>
+          <button type="button" class="theme-opt" data-style-opt="sepia" onclick="setStyle('sepia', true)"><span class="swatch sw-sepia"></span><span>宣纸</span></button>
+          <button type="button" class="theme-opt" data-style-opt="mono" onclick="setStyle('mono', true)"><span class="swatch sw-mono"></span><span>黑白</span></button>
+        </div>
       </div>
+
       <div class="scheme-switch" role="group" aria-label="Color mode">
         <button class="icon-btn" data-mode-opt="light" title="浅色" aria-label="浅色" onclick="setColorMode('light')">
           <svg class="icon-svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -1702,18 +2222,39 @@ def render_visual_report(
           <svg class="icon-svg" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
         </button>
       </div>
+
       <button id="page-size-btn" class="icon-solo" title="调节页面大小（标准 / 宽屏 / 铺满）" aria-label="调节页面大小" onclick="cyclePageWidth()">
         <svg class="icon-svg" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
       </button>
-      <button id="toc-toggle-top" class="icon-solo" title="展开 / 收起目录" aria-label="展开或收起目录" onclick="toggleTocCollapse()">
-        <svg class="icon-svg" viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="15" y2="12"/><line x1="3" y1="18" x2="18" y2="18"/></svg>
-      </button>
+
+      <div class="pop-wrap">
+        <button id="ai-export-btn" class="icon-solo" type="button" title="导出给其他 AI 使用的结构化文件" aria-label="导出 AI 交接文件" aria-expanded="false" onclick="togglePopover('ai-menu', this)">
+          <svg class="icon-svg" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 15l2 2 4-4"/></svg>
+        </button>
+        <div id="ai-menu" class="menu-popover ai-menu" role="menu" aria-label="AI Handoff Export">
+          <button type="button" class="ai-opt" onclick="exportAiHandoff('md')">
+            <strong>导出 AI 交接文件 (.md)</strong>
+            <small>XML 语义分块 + 引用映射，适合直接投喂给任意 AI</small>
+          </button>
+          <button type="button" class="ai-opt" onclick="copyAiHandoff()">
+            <strong>复制 AI 交接上下文</strong>
+            <small>一键复制到剪贴板，粘贴即可衔接下一步工作</small>
+          </button>
+          <button type="button" class="ai-opt" onclick="exportAiHandoff('json')">
+            <strong>导出结构化 JSON (.json)</strong>
+            <small>机器可读 Schema，适合 Agent 编排与脚本处理</small>
+          </button>
+        </div>
+      </div>
+
       <button class="icon-solo" title="打印 / PDF" aria-label="打印或导出 PDF" onclick="window.print()">
         <svg class="icon-svg" viewBox="0 0 24 24"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
       </button>
     </div>
   </div>
 </nav>
+
+{toc_reopen_html}
 
 <main class="page">
   <section id="view-report" class="view active">
@@ -1727,17 +2268,38 @@ def render_visual_report(
         <footer class="report-foot">
           <span>本文基于 {len(valid_cards)} 条已核验信源（{len(families)} 个独立信源家族）综合而成</span>
           <div class="report-foot-links">
-            <button type="button" class="link-btn" onclick="switchTab('visuals', null)">查看可视化图表 →</button>
-            <button type="button" class="link-btn" onclick="switchTab('ledger', null)">查看信源台账 →</button>
-            <button type="button" class="link-btn" onclick="switchTab('audit', null)">查看审计记录 →</button>
+            <button type="button" class="link-btn" onclick="switchTab('insights', null)">查看内容洞察 →</button>
+            <button type="button" class="link-btn" onclick="switchTab('ledger', null)">查看信源与分析 →</button>
+            <button type="button" class="link-btn" onclick="switchTab('audit', null)">查看反证与审计 →</button>
           </div>
         </footer>
       </article>
+      {toc_splitter_html}
       {toc_aside_html}
     </div>
   </section>
 
-  <section id="view-visuals" class="view">
+  <section id="view-insights" class="view">
+    {tldr_cards_html}
+    {quant_html}
+    <div class="block">
+      <div class="block-head">
+        <h2 class="block-title">报告结构与证据密度分布</h2>
+        <span class="block-hint">展示各核心章节内容体量、引用支撑与对比表格数量</span>
+      </div>
+      {section_depth_svg}
+    </div>
+    <div class="block">
+      <div class="block-head">
+        <h2 class="block-title">报告高频核心概念与实体图谱</h2>
+        <span class="block-hint">从报告正文自动提炼的关键技术、项目、论文与机构实体</span>
+      </div>
+      {concepts_svg}
+    </div>
+    {tables_hub_html}
+  </section>
+
+  <section id="view-ledger" class="view">
     <div class="kpi-grid">
       <div class="kpi-card">
         <div class="kpi-lbl">独立信源家族</div>
@@ -1766,57 +2328,48 @@ def render_visual_report(
       </div>
     </div>
 
-    <div class="block">
-      <div class="block-head">
-        <h2 class="block-title">规则初筛分 vs 全文精读分象限分布</h2>
-        <span class="block-hint">悬浮查看信源摘要，点击散点跳转信源台账</span>
-      </div>
-      {quadrant_svg}
-    </div>
-
-    <div class="block">
-      <div class="cols-2">
-        <div>
-          <h2 class="block-title">信源生态构成 ({sum(1 for v in arch_counts.values() if v > 0)}/4)</h2>
-          {arch_svg}
+    <details class="src-charts-drawer" open>
+      <summary>信源质量与分布可视化图表（象限散点 · 生态环形 · 五维雷达 · 交叉热力 · 时效 · 排行）</summary>
+      <div class="block">
+        <div class="block-head">
+          <h2 class="block-title">规则初筛分 vs 全文精读分象限分布</h2>
+          <span class="block-hint">悬浮查看摘要，点击散点直达下方对应信源卡片</span>
         </div>
-        <div>
-          <h2 class="block-title">五维视角覆盖雷达 ({sum(1 for v in persp_counts.values() if v > 0)}/5)</h2>
-          {persp_svg}
+        {quadrant_svg}
+      </div>
+      <div class="block">
+        <div class="cols-2">
+          <div>
+            <h2 class="block-title">信源生态构成 ({sum(1 for v in arch_counts.values() if v > 0)}/4)</h2>
+            {arch_svg}
+          </div>
+          <div>
+            <h2 class="block-title">五维视角覆盖雷达 ({sum(1 for v in persp_counts.values() if v > 0)}/5)</h2>
+            {persp_svg}
+          </div>
         </div>
       </div>
-    </div>
-
-    <div class="block">
-      <div class="block-head">
-        <h2 class="block-title">视角 × 生态 交叉覆盖矩阵</h2>
-        <span class="block-hint">点击任意有值单元格直接筛查对应信源</span>
+      <div class="block">
+        <div class="block-head">
+          <h2 class="block-title">视角 × 生态 交叉覆盖矩阵</h2>
+          <span class="block-hint">点击任意有值单元格直接筛选下方信源列表</span>
+        </div>
+        {heatmap_html}
       </div>
-      {heatmap_html}
-    </div>
+      <div class="block">
+        <h2 class="block-title">信源时效分布时间线</h2>
+        {timeline_svg}
+      </div>
+      <div class="block">
+        <h2 class="block-title">高分信源结构拆解 (Top 12)</h2>
+        {bars_svg}
+      </div>
+      <div class="block">
+        <h2 class="block-title">独立信源家族产出与评分排行</h2>
+        {family_table_html}
+      </div>
+    </details>
 
-    <div class="block">
-      <h2 class="block-title">信源时效分布时间线</h2>
-      {timeline_svg}
-    </div>
-
-    <div class="block">
-      <h2 class="block-title">筛选漏斗</h2>
-      {flow_svg}
-    </div>
-
-    <div class="block">
-      <h2 class="block-title">高分信源结构拆解 (Top 12)</h2>
-      {bars_svg}
-    </div>
-
-    <div class="block">
-      <h2 class="block-title">独立信源家族产出与评分排行</h2>
-      {family_table_html}
-    </div>
-  </section>
-
-  <section id="view-ledger" class="view">
     <div class="toolbar">
       <div class="filter-tabs">
         <button class="f-btn active" onclick="setGrade('ALL', this)">全部 ({len(cards)})</button>
@@ -1871,6 +2424,11 @@ def render_visual_report(
       </div>
     </div>
     <div class="block">
+      <h2 class="block-title">筛选漏斗</h2>
+      {flow_svg}
+    </div>
+    {process_block_html}
+    <div class="block">
       <h2 class="block-title">淘汰记录 ({len(dropped) + len(dropped_llm)})</h2>
       <div class="table-wrap">
         <table>
@@ -1899,6 +2457,9 @@ def render_visual_report(
 <script>
   const CITE_DATA = {_safe_json_for_script(cite_preview_data)};
   const EXPORT_DATA = {_safe_json_for_script(export_rows_data)};
+  const AI_HANDOFF_MD = {_safe_json_for_script(ai_handoff_md)};
+  const AI_HANDOFF_JSON = {_safe_json_for_script(ai_handoff_json)};
+  const AI_HANDOFF_SLUG = {_safe_json_for_script(slug_safe)};
   const MEDIA_DARK = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const WIDTH_ORDER = ['narrow', 'wide', 'full'];
   const WIDTH_LABELS = {{ narrow: '标准', wide: '宽屏', full: '铺满' }};
@@ -1911,8 +2472,34 @@ def render_visual_report(
     el.textContent = msg;
     el.classList.add('visible');
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('visible'), 1500);
+    toastTimer = setTimeout(() => el.classList.remove('visible'), 1600);
   }}
+
+  function closeAllPopovers() {{
+    document.querySelectorAll('.menu-popover.open').forEach(m => m.classList.remove('open'));
+    document.querySelectorAll('[aria-expanded="true"]').forEach(b => {{
+      b.setAttribute('aria-expanded', 'false');
+      b.classList.remove('open');
+    }});
+  }}
+
+  function togglePopover(menuId, triggerBtn) {{
+    const menu = document.getElementById(menuId);
+    if (!menu) return;
+    const willOpen = !menu.classList.contains('open');
+    closeAllPopovers();
+    if (willOpen) {{
+      menu.classList.add('open');
+      if (triggerBtn) {{
+        triggerBtn.setAttribute('aria-expanded', 'true');
+        triggerBtn.classList.add('open');
+      }}
+    }}
+  }}
+
+  document.addEventListener('click', ev => {{
+    if (!ev.target.closest('.pop-wrap')) closeAllPopovers();
+  }});
 
   function applyResolvedScheme(mode) {{
     const el = document.documentElement;
@@ -1931,12 +2518,15 @@ def render_visual_report(
     try {{ localStorage.setItem('dic_mode', mode); }} catch (e) {{}}
   }}
 
-  function setStyle(style) {{
+  function setStyle(style, closeMenu) {{
     document.documentElement.setAttribute('data-style', style);
     document.querySelectorAll('[data-style-opt]').forEach(btn => {{
       btn.classList.toggle('active', btn.dataset.styleOpt === style);
     }});
+    const dot = document.getElementById('theme-dot-cur');
+    if (dot) dot.className = 'theme-dot-cur sw-' + style;
     try {{ localStorage.setItem('dic_style', style); }} catch (e) {{}}
+    if (closeMenu) closeAllPopovers();
   }}
 
   function applyPageWidth(w, notify) {{
@@ -1957,16 +2547,17 @@ def render_visual_report(
     applyPageWidth(next, true);
   }}
 
+  function applyTocWidth(px) {{
+    const clamped = Math.max(170, Math.min(520, Math.round(px)));
+    document.documentElement.style.setProperty('--toc-w', clamped + 'px');
+    try {{ localStorage.setItem('dic_toc_w', String(clamped)); }} catch (e) {{}}
+  }}
+
   function applyTocState(side, collapsed, notify) {{
     const s = (side === 'left' || side === 'right') ? side : 'right';
     const c = Boolean(collapsed);
     document.documentElement.setAttribute('data-toc-side', s);
     document.documentElement.setAttribute('data-toc-collapsed', c ? 'true' : 'false');
-    const topBtn = document.getElementById('toc-toggle-top');
-    if (topBtn) {{
-      topBtn.classList.toggle('is-active', !c);
-      topBtn.title = c ? '展开目录' : '收起目录';
-    }}
     const sideBtn = document.getElementById('toc-side-btn');
     if (sideBtn) {{
       sideBtn.title = s === 'right' ? '移到左侧' : '移到右侧';
@@ -1991,6 +2582,44 @@ def render_visual_report(
     applyTocState(side, !cur, !cur ? '目录已收起' : '目录已展开');
   }}
 
+  (function initTocResizer() {{
+    const splitter = document.getElementById('toc-splitter');
+    const rail = document.getElementById('toc-rail');
+    if (!splitter || !rail) return;
+    let dragging = false;
+    let startX = 0;
+    let startW = 280;
+
+    splitter.addEventListener('pointerdown', ev => {{
+      dragging = true;
+      startX = ev.clientX;
+      startW = rail.getBoundingClientRect().width || 280;
+      document.body.classList.add('is-resizing');
+      if (splitter.setPointerCapture) splitter.setPointerCapture(ev.pointerId);
+      ev.preventDefault();
+    }});
+
+    splitter.addEventListener('pointermove', ev => {{
+      if (!dragging) return;
+      const side = document.documentElement.getAttribute('data-toc-side') || 'right';
+      const delta = ev.clientX - startX;
+      const nextW = side === 'left' ? (startW + delta) : (startW - delta);
+      applyTocWidth(nextW);
+    }});
+
+    function endDrag() {{
+      if (!dragging) return;
+      dragging = false;
+      document.body.classList.remove('is-resizing');
+    }}
+    splitter.addEventListener('pointerup', endDrag);
+    splitter.addEventListener('pointercancel', endDrag);
+    splitter.addEventListener('dblclick', () => {{
+      applyTocWidth(280);
+      showToast('目录宽度已重置');
+    }});
+  }})();
+
   (function initAppearance() {{
     const el = document.documentElement;
     let savedMode = el.getAttribute('data-mode') || 'system';
@@ -1998,26 +2627,26 @@ def render_visual_report(
     let savedWidth = 'wide';
     let savedTocSide = 'right';
     let savedTocCollapsed = false;
+    let savedTocW = 280;
     try {{
       const m = localStorage.getItem('dic_mode');
       const s = localStorage.getItem('dic_style');
       const w = localStorage.getItem('dic_width');
       const ts = localStorage.getItem('dic_toc_side');
       const tc = localStorage.getItem('dic_toc_collapsed');
+      const tw = parseInt(localStorage.getItem('dic_toc_w') || '', 10);
       if (m === 'light' || m === 'dark' || m === 'system') savedMode = m;
       if (s && ['paper', 'swiss', 'nordic', 'sepia', 'mono'].includes(s)) savedStyle = s;
       if (w && WIDTH_ORDER.includes(w)) savedWidth = w;
       if (ts === 'left' || ts === 'right') savedTocSide = ts;
       if (tc === '1') savedTocCollapsed = true;
+      if (Number.isFinite(tw) && tw >= 170 && tw <= 520) savedTocW = tw;
     }} catch (e) {{}}
-    setStyle(savedStyle);
+    setStyle(savedStyle, false);
     applyResolvedScheme(savedMode);
     applyPageWidth(savedWidth, false);
+    applyTocWidth(savedTocW);
     applyTocState(savedTocSide, savedTocCollapsed, null);
-    if (!document.getElementById('toc-rail')) {{
-      const topBtn = document.getElementById('toc-toggle-top');
-      if (topBtn) topBtn.style.display = 'none';
-    }}
     if (MEDIA_DARK && MEDIA_DARK.addEventListener) {{
       MEDIA_DARK.addEventListener('change', () => {{
         if (document.documentElement.getAttribute('data-mode') === 'system') {{
@@ -2034,11 +2663,17 @@ def render_visual_report(
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     const panel = document.getElementById('view-' + tab);
     if (panel) panel.classList.add('active');
-    const tocBtn = document.getElementById('toc-toggle-top');
-    if (tocBtn && document.getElementById('toc-rail')) {{
-      tocBtn.style.display = tab === 'report' ? '' : 'none';
-    }}
+    document.documentElement.setAttribute('data-active-tab', tab);
     window.scrollTo({{ top: 0, behavior: 'instant' }});
+  }}
+
+  function jumpToSection(anchorId) {{
+    if (!anchorId) return;
+    switchTab('report', null);
+    setTimeout(() => {{
+      const el = document.getElementById(anchorId);
+      if (el) el.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+    }}, 30);
   }}
 
   function filterByMatrix(arch, persp) {{
@@ -2049,6 +2684,8 @@ def render_visual_report(
     document.getElementById('persp-filter').value = persp || 'ALL';
     document.getElementById('ev-search').value = '';
     applyFilters();
+    const list = document.getElementById('ev-list');
+    if (list) list.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
   }}
 
   function jumpToCard(eid) {{
@@ -2108,6 +2745,36 @@ def render_visual_report(
       setTimeout(() => btn.classList.remove('copied'), 1200);
     }}
     showToast('已复制 [' + eid + '] 引用');
+  }}
+
+  function exportAiHandoff(fmt) {{
+    closeAllPopovers();
+    const isJson = fmt === 'json';
+    const content = isJson ? JSON.stringify(AI_HANDOFF_JSON, null, 2) + '\\n' : AI_HANDOFF_MD;
+    const mime = isJson ? 'application/json;charset=utf-8;' : 'text/markdown;charset=utf-8;';
+    const ext = isJson ? 'json' : 'md';
+    const blob = new Blob([content], {{ type: mime }});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ai_handoff_' + AI_HANDOFF_SLUG + '.' + ext;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    showToast('已导出 AI 交接文件 (.' + ext + ')');
+  }}
+
+  function copyAiHandoff() {{
+    closeAllPopovers();
+    if (navigator.clipboard && navigator.clipboard.writeText) {{
+      navigator.clipboard.writeText(AI_HANDOFF_MD).then(() => {{
+        showToast('已复制 AI 交接上下文到剪贴板');
+      }}).catch(() => {{
+        exportAiHandoff('md');
+      }});
+    }} else {{
+      exportAiHandoff('md');
+    }}
   }}
 
   function exportCsv() {{
@@ -2217,7 +2884,10 @@ def render_visual_report(
       el.addEventListener('blur', () => pop.classList.remove('visible'));
     }});
     document.addEventListener('keydown', ev => {{
-      if (ev.key === 'Escape') pop.classList.remove('visible');
+      if (ev.key === 'Escape') {{
+        pop.classList.remove('visible');
+        closeAllPopovers();
+      }}
       if (ev.key === '/' && document.activeElement && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {{
         const ledger = document.getElementById('view-ledger');
         if (ledger && ledger.classList.contains('active')) {{
@@ -2248,7 +2918,10 @@ def render_visual_report(
         "hops_rendered": len(hops),
         "selected_for_fetch": selected_cnt,
         "archetypes_rendered": arch_counts,
+        "process_sections_relocated": bool(process_md),
         "appendix_relocated": bool(appendix_md),
+        "insights_tables_count": len(report_tables),
+        "insights_quant_metrics": len(quant_highlights),
     }
 
 
