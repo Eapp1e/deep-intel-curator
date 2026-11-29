@@ -40,21 +40,23 @@ Asking an AI agent directly to "search and summarize topic X" often leads to two
 
 ```mermaid
 flowchart TD
-    S0["Stage 0: Temporal Anchor & Profile"] --> S1["Stage 1: 5-Perspective Query Matrix (ledger.py plan)"]
+    S0["Stage 0: Temporal Anchor & Profile"] --> S1["Stage 1a/1b: Dynamic Source Discovery\n& 5-Perspective Breadth Matrix"]
     S1 --> S2A["Channel A: Zero-Key Multi-Source Harvester\n(OpenAlex / HN / arXiv / GitHub / Reddit / V2EX / Juejin / RSS)"]
     S1 --> S2B["Channel B: Bilingual Open Web Search\n(Host Web Search / Parallel Subagents)"]
     S2A --> INGEST["ledger.py ingest: Canonical DOI/arXiv/URL Merge"]
     S2B --> INGEST
-    INGEST --> S3A["Stage 3a: Deterministic Rule Scoring (0–50)\nBlacklist + CJK/EN Dedup + RRF + Diversity Top-K"]
-    S3A --> FETCH["fetcher.py: Full-Text Markdown Extraction\n+ Untrusted Source Prompt-Injection Scan"]
-    FETCH --> S3B["Stage 3b: Batched LLM Fulltext Grading (0–50)\nStructured Evidence Cards (E1..En)"]
-    S3B --> GATE1{"Stage 4: Coverage Hard Gate\n(gate_check.py --stage coverage)"}
+    INGEST --> S3A["Stage 3a: 7-Factor Intent Rule Score (0–50)\nBlacklist + CJK/EN Dedup + RRF + Root-Domain Cap"]
+    S3A --> GATE0{"Gate 1: Breadth Hard Gate\n(gate_check.py --stage breadth)"}
+    GATE0 -->|"Exit 2: Broaden"| S2B
+    GATE0 -->|"Exit 0: Pass"| FETCH["fetcher.py: Full-Text Markdown (arXiv HTML5 / PDF / HTML)\n+ SSRF Defense & Stealth Prompt-Injection Scan"]
+    FETCH --> S3B["Stage 3b: Archetype-Balanced Batched Grading (0–50)\nledger.py next-batch -> Evidence Cards (E1..En)"]
+    S3B --> GATE1{"Gate 2: Coverage Hard Gate\n(gate_check.py --stage coverage)"}
     GATE1 -->|"Exit 2: Gaps Found (max 2 rounds)"| DELTA["Targeted Delta Search"]
     DELTA --> S2B
-    GATE1 -->|"Exit 0: Pass"| S5["Stage 5: Evidence-Grounded Synthesis\n(+ Red-Team Critique in ultra mode)"]
-    S5 --> GATE2{"Report Hard Gate\n(gate_check.py --stage report)"}
+    GATE1 -->|"Exit 0: Pass"| S5["Stage 5: Evidence-Grounded Synthesis\n(export-brief + Red-Team Critique in ultra mode)"]
+    S5 --> GATE2{"Gate 3: Report Hard Gate\n(gate_check.py --stage report)"}
     GATE2 -->|"Exit 1: Fix & Retry (max 3 rounds)"| S5
-    GATE2 -->|"Exit 0: Verified"| S6["Stage 6: Delivery + New Source Nomination (OPML)"]
+    GATE2 -->|"Exit 0: Verified"| S6["Stage 6: Delivery + Optional 5-Theme Visual HTML\n+ Source Nomination (OPML 2.0) & Run Diff"]
 ```
 
 ---
@@ -75,7 +77,7 @@ flowchart TD
 $$\text{TotalScore}(0\text{–}100) = \text{RuleScore}_{\text{Python}}(0\text{–}50) + \text{SemanticScore}_{\text{LLM}}(0\text{–}50)$$
 
 - **Stage 3a — Deterministic Rule Score (`scripts/scorer.py`, 0–50)**:
-  - **7-Factor Intent-Weighted Source Quality (0–20)**: Calibrated across 36 platforms (`resources/source_matrix.yaml` + `domain_tiers.yaml`) on authority, comprehensiveness, discussion volume, info volume, signal-to-noise, timeliness, and verifiability, dynamically weighted by `--intent`; `Tier D` content farms auto-dropped.
+  - **7-Factor Intent-Weighted Source Quality (0–20)**: Combines universal core weights (`resources/source_matrix.yaml`), dynamically discovered domain authorities (`discovered_sources.json`), optional hot-domain accelerator packs (`resources/domain_packs/tech_ai_coding.yaml`), and `domain_tiers.yaml` across authority, comprehensiveness, discussion volume, info volume, signal-to-noise, timeliness, and verifiability; `Tier D` content farms auto-dropped.
   - **Dynamic Half-Life Recency (0–10)**: $10 \times 2^{-\Delta t / H}$ (`radar`: $H=14\text{d}$; `deep-dive`/`ultra`: $H=180\text{d}$).
   - **RRF Fusion & Normalized Engagement (0–15)**: Reciprocal Rank Fusion ($K=60$) across streams + per-platform $\log(1+x)$ normalized engagement (with fair neutral parity for no-vote academic/official sources).
   - **Signal Density (0–5)**: Rewards concrete numbers/benchmarks/primary artifacts and penalizes clickbait and affiliate/promo spam.
@@ -204,9 +206,9 @@ deep-intel-curator/
 │   ├── sources_registry.yaml        # Curated bilingual seed RSS/official sources
 │   ├── domain_tiers.yaml            # S/A/B/C authority tiers & content-farm blacklist
 │   └── profile.yaml                 # Default mode, languages, and integration hooks
-├── examples/                        # Sample JSON contracts for plan & evidence cards
+├── examples/                        # Sample JSON contracts (plan, discovered sources, evidence cards)
 └── tests/
-    └── test_pipeline.py             # Unit & full anti-laziness lifecycle test suite
+    └── test_pipeline.py             # 26-test unit, security & full anti-laziness lifecycle suite
 ```
 
 ---
@@ -222,7 +224,7 @@ pytest -v
 
 ## Security & Untrusted Content Defense
 
-All externally fetched pages are scanned for indirect prompt-injection patterns (English & Chinese) and isolated inside `<untrusted_source_data>` boundaries. Any cited source carrying an injection warning must be explicitly disclosed in the final report or `gate_check.py --stage report` will reject it. See [SECURITY.md](./SECURITY.md) for details.
+Outbound fetching enforces SSRF/scheme validation (blocking loopback, RFC 1918 private ranges, cloud metadata endpoints, and literal `198.18.0.0/15` targets across redirects). All externally fetched pages undergo zero-width/bidi normalization and bilingual prompt-injection scanning, are isolated inside `<untrusted_source_data>` boundaries with embedded closing-tag neutralization, and require explicit disclosure in the final report whenever an injection-flagged source is cited. Visual HTML reports sanitize untrusted payloads and unsafe URI schemes. See [SECURITY.md](./SECURITY.md) for details.
 
 ---
 

@@ -40,21 +40,23 @@
 
 ```mermaid
 flowchart TD
-    S0["Stage 0: 时间锚定与个人偏好加载"] --> S1["Stage 1: 5维正交检索矩阵规划 (ledger.py plan)"]
+    S0["Stage 0: 时间锚定与个人偏好加载"] --> S1["Stage 1a/1b: 全领域动态寻源\n与 5 维广度检索矩阵规划"]
     S1 --> S2A["通道A: 零Key多源并发采集\n(OpenAlex / HN / arXiv / GitHub / Reddit / V2EX / 掘金 / RSS)"]
     S1 --> S2B["通道B: 中英双语开放检索\n(宿主联网搜索 / 并行 Subagent)"]
     S2A --> INGEST["ledger.py ingest: DOI/arXiv/URL 规范化与跨通道合并"]
     S2B --> INGEST
-    INGEST --> S3A["Stage 3a: 确定性规则初筛 (0–50分)\n黑名单剔除 + 中英文混合去重 + RRF融合 + 多样性保底Top-K"]
-    S3A --> FETCH["fetcher.py: 分级正文 Markdown 抽取\n+ 不可信网页 Prompt Injection 扫描隔离"]
-    FETCH --> S3B["Stage 3b: LLM 分批精读打分 (0–50分)\n结构化证据卡 (E1..En)"]
-    S3B --> GATE1{"Stage 4: 覆盖度硬门禁\n(gate_check.py --stage coverage)"}
+    INGEST --> S3A["Stage 3a: 七维分意图规则初筛 (0–50分)\n黑名单 + 中英文去重 + RRF融合 + 单根域上限"]
+    S3A --> GATE0{"Gate 1: 广度硬门禁\n(gate_check.py --stage breadth)"}
+    GATE0 -->|"Exit 2 广度不足"| S2B
+    GATE0 -->|"Exit 0 通过"| FETCH["fetcher.py: 分级正文抽取 (arXiv HTML5 / PDF / HTML)\n+ SSRF 防护与隐蔽 Prompt Injection 隔离"]
+    FETCH --> S3B["Stage 3b: 四原型均衡分批精读打分 (0–50分)\nledger.py next-batch -> 结构化证据卡 (E1..En)"]
+    S3B --> GATE1{"Gate 2: 覆盖度硬门禁\n(gate_check.py --stage coverage)"}
     GATE1 -->|"Exit 2 未达标 (最多2轮)"| DELTA["输出精确缺口JSON -> 定向 Delta 补搜"]
     DELTA --> S2B
-    GATE1 -->|"Exit 0 通过"| S5["Stage 5: 基于磁盘证据卡整合撰写\n(ultra 模式执行红蓝对抗审校)"]
-    S5 --> GATE2{"终稿审计硬门禁\n(gate_check.py --stage report)"}
+    GATE1 -->|"Exit 0 通过"| S5["Stage 5: 基于磁盘证据卡整合撰写\n(export-brief + ultra 模式红蓝对抗审校)"]
+    S5 --> GATE2{"Gate 3: 终稿审计硬门禁\n(gate_check.py --stage report)"}
     GATE2 -->|"Exit 1 不通过 (最多3轮自愈)"| S5
-    GATE2 -->|"Exit 0 验收通过"| S6["Stage 6: 交付报告 + 高分新源提名入库 (OPML)"]
+    GATE2 -->|"Exit 0 验收通过"| S6["Stage 6: 交付报告 + 可选 5 主题可视化 HTML\n+ 高分新源提名 (OPML 2.0) 与跨轮对比"]
 ```
 
 ---
@@ -75,7 +77,7 @@ flowchart TD
 $$\text{总分}(0\text{–}100) = \text{Python 规则初筛分}(0\text{–}50) + \text{LLM 精读深度分}(0\text{–}50)$$
 
 - **第一段：Python 确定性规则分（`scripts/scorer.py`，0–50 分）**
-  - **七维分意图信源质量分（0–20 分）**：基于 `resources/source_matrix.yaml`（36 个平台）与 `domain_tiers.yaml`，按权威度、全面度、讨论量、信息产出量、信噪比、时效响应、一手可核验度七维加权，随 `--intent` 动态调整权重；`Tier D` 内容农场自动淘汰。
+  - **七维分意图信源质量分（0–20 分）**：融合通用核心权重（`resources/source_matrix.yaml`）、动态发现的该领域权威源（`discovered_sources.json`）、可选热门领域加速包（`resources/domain_packs/tech_ai_coding.yaml`）与 `domain_tiers.yaml`，按权威度、全面度、讨论量、信息产出量、信噪比、时效响应、一手可核验度七维加权，随 `--intent` 动态调整权重；`Tier D` 内容农场自动淘汰。
   - **动态半衰期时效分（0–10 分）**：$10 \times 2^{-\Delta t / H}$（`radar` 取 $H=14\text{天}$；`deep-dive`/`ultra` 取 $H=180\text{天}$）。
   - **RRF 跨源融合与分平台互动分（0–15 分）**：跨检索流倒数排名融合（$K=60$）+ 分平台 $\log(1+x)$ 归一化互动热度（对无投票按钮的学术/官方源提供中性均势补偿）。
   - **信号密度启发分（0–5 分）**：对含实测数据/代码/论文/一手制品加分，对标题党、软广与引流帖扣分。
@@ -204,9 +206,9 @@ deep-intel-curator/
 │   ├── sources_registry.yaml        # 预置中英文高信号种子 RSS/官方源
 │   ├── domain_tiers.yaml            # S/A/B/C 域名权威度分级与内容农场黑名单
 │   └── profile.yaml                 # 默认模式、语种及外接集成配置
-├── examples/                        # 检索计划与证据卡标准 JSON 示例
+├── examples/                        # 检索计划、动态寻源与证据卡标准 JSON 示例
 └── tests/
-    └── test_pipeline.py             # 单元测试与全链路防偷懒门禁测试
+    └── test_pipeline.py             # 26 项单元、安全与全链路防偷懒门禁测试
 ```
 
 ---
@@ -220,9 +222,9 @@ pytest -v
 
 ---
 
-## 安全防护（不可信网页隔离）
+## 安全防护（SSRF 与不可信网页隔离）
 
-所有外部抓取的网页正文都会经过中英文 Prompt Injection 模式扫描，并被严格隔离在 `<untrusted_source_data>` 边界中。若某条被引用的信源触发了注入警示，最终报告必须显式披露该风险，否则 `gate_check.py --stage report` 将拦截交付。详情参见 [SECURITY.md](./SECURITY.md)。
+正文抓取层内置 SSRF 与协议校验（拦截回环地址、RFC 1918 内网、云元数据地址及字面量 `198.18.0.0/15`，覆盖重定向跳转）。所有外部抓取的网页正文在清洗零宽/双向隐蔽字符后经过中英文 Prompt Injection 模式扫描，被严格隔离在 `<untrusted_source_data>` 边界中并对内嵌闭合标签做无害化转义；若被引用的信源触发注入警示，终稿必须显式披露，否则 `gate_check.py --stage report` 将拦截交付。可视化 HTML 报告内置 XSS 转义与不安全 URI 过滤。详情参见 [SECURITY.md](./SECURITY.md)。
 
 ---
 
