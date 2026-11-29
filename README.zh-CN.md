@@ -34,7 +34,7 @@
 | 大模型拍脑袋打分漂移 | **两段式可解释 100 分体系**：Python 确定性规则初筛（0–50 分）+ LLM 原文分批精读深度评估（0–50 分） |
 | 提前收尾、编造链接、截断敷衍 | **三阶段硬门禁脚本**：`gate_check.py` 依次执行 `--stage breadth`（广度门禁）→ `--stage coverage`（覆盖度门禁与 Delta 补搜）→ `--stage report`（终稿引用审计、防截断与注入披露） |
 | 每次调研从零开始、信源无法沉淀 | **自进化信源库飞轮**：`registry_cli.py` 自动提名本次新发现的 S/A 级优质信源写入 `sources_registry.yaml`，并支持 OPML 2.0 双向导出 |
-| 纯文本长报告难复核与分享 | **可选极简多主题可视化 HTML 报告**：`visualizer.py` 一键生成零 CDN 依赖的自适应编辑部风单页报告，支持一键切换页面大小（`标准 / 宽屏 / 铺满`）、目录左右切换与一键收起；默认正文页纯净聚焦报告内容与对比表格；独立 **`图表`** 页提供 8 类纯 SVG 可视化与交互矩阵（规则 vs 精读象限散点、五维雷达、生态环形、5×4 可点击热力矩阵、时效时间线、筛选漏斗、Top-12 拆解与信源家族排行表）；另有独立信源台账与审计页、专属离线 Favicon 与 5 主题明暗切换 |
+| 纯文本长报告难复核、分享或交给下游 AI 衔接 | **可选极简多主题可视化 HTML 报告 & AI 交接导出**：`visualizer.py` 一键生成零 CDN 依赖的自适应编辑部风单页报告，支持一键切换页面大小（`标准 / 宽屏 / 铺满`）；默认 **`正文`** 页纯净聚焦报告核心成果，目录支持左右切换、通过中间竖线拖拽调宽与点击/拖至边缘一键收起展开，以及通过目录标题下方横线收起/展开目录标题栏；独立 **`洞察`** 页聚焦报告正文内容可视化（核心论点卡片、自动提炼量化指标、章节深度与引用密度图、高频概念实体图谱、对比矩阵汇总）；**`信源`** 页整合全部信源质量图表（象限散点、生态环形、五维雷达、5×4 可点击热力矩阵、时效时间线、Top-12 排行、信源家族榜）与可检索台账；**`审计`** 页收纳反面证据/信息盲区/筛选漏斗/淘汰与检索轨迹；顶栏提供聚合单点 5 主题配色选择器、专属离线 Favicon，以及一键导出/复制 **AI 交接文件**（`ledger.py export-ai` 同步支持 CLI 导出 `.md` / `.json`，方便直接交付给其他 AI 继续下一步工作） |
 
 ---
 
@@ -155,8 +155,9 @@ python scripts/ledger.py export-brief --run-dir runs/<run_id> --out runs/<run_id
 python scripts/ledger.py verify-integrity --run-dir runs/<run_id>
 python scripts/gate_check.py --stage report --run-dir runs/<run_id> --report runs/<run_id>/report.md
 
-# 8. （可选）一键生成极简 5 主题可视化 HTML 报告（支持一键复制引用、离线 CSV 导出与 PDF 打印）
+# 8. （可选）一键生成极简 5 主题可视化 HTML 报告，及面向下游 AI 的结构化交接文件（.md / .json）
 python scripts/visualizer.py render --run-dir runs/<run_id> --style paper --theme system
+python scripts/ledger.py export-ai --run-dir runs/<run_id> --format md --out runs/<run_id>/ai_handoff.md
 
 # 9. 查看偏好配置、自动提名高分域名、订阅源存活巡检、多轮运行管理/对比与导出 OPML 2.0
 python scripts/registry_cli.py profile

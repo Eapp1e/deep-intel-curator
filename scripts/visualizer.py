@@ -5,8 +5,9 @@ Transforms a verified deep-intel-curator run directory into a clean, zero-CDN,
 100% offline editorial web report (`report_visual.html`):
 
 - Viewport-adaptive fluid typography + 1-click Page Size switcher (标准 / 宽屏 / 铺满)
-- Focused Report view (`正文`) with Left/Right switchable, edge-collapsible, and
-  draggable-splitter TOC (vertical divider always sits cleanly between TOC & prose)
+- Focused Report view (`正文`) with Left/Right switchable TOC, interactive center
+  vertical splitter (drag to resize / snap-collapse, click arrow handle to collapse or
+  re-expand), and horizontal divider below the TOC title bar (click/drag to collapse header)
 - Report-Content Visual Analytics tab (`洞察`): Executive Takeaway Cards, Extracted
   Quantitative Metrics, Report Section Depth & Citation Density SVG, Key Concepts &
   Entities SVG, and Report Comparison Tables Hub
@@ -1281,31 +1282,35 @@ def render_visual_report(
 
     toc_splitter_html = ""
     toc_aside_html = ""
-    toc_reopen_html = ""
     reading_cls = "reading-layout"
     if toc_links:
-        toc_splitter_html = '<div id="toc-splitter" class="toc-splitter" role="separator" aria-orientation="vertical" title="拖动调整目录宽度（双击恢复默认）"></div>'
+        toc_splitter_html = (
+            '<div id="toc-splitter" class="toc-splitter" role="separator" aria-orientation="vertical" '
+            'title="拖动调整目录宽度，点击箭头或拖至边缘可收起/展开目录（双击重置）">'
+            '<button id="toc-splitter-toggle" class="toc-splitter-toggle" type="button" '
+            'title="收起 / 展开目录" aria-label="收起或展开目录" aria-expanded="true">'
+            '<svg class="toc-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5"/></svg>'
+            '</button>'
+            '</div>'
+        )
         toc_aside_html = (
             '<aside id="toc-rail" class="toc-rail">'
-            '<div class="toc-head-bar">'
+            '<div id="toc-head-bar" class="toc-head-bar">'
             '<span class="toc-head">目录</span>'
             '<div class="toc-actions">'
             '<button type="button" class="toc-act-btn" id="toc-side-btn" title="切换目录到左侧 / 右侧" aria-label="切换目录位置" onclick="toggleTocSide()">'
             '<svg class="icon-svg" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><line x1="3" y1="12" x2="21" y2="12"/></svg>'
             '</button>'
-            '<button type="button" class="toc-act-btn" id="toc-collapse-btn" title="收起目录" aria-label="收起目录" onclick="toggleTocCollapse()">'
-            '<svg class="icon-svg" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/><path d="M10 9l3 3-3 3"/></svg>'
-            '</button>'
             '</div>'
+            '</div>'
+            '<div id="toc-head-divider" class="toc-head-divider" role="separator" aria-orientation="horizontal" '
+            'tabindex="0" title="点击或上下拖动以收起 / 展开目录标题栏" aria-label="收起或展开目录标题栏" aria-expanded="true">'
+            '<span class="toc-hdiv-grip" aria-hidden="true">'
+            '<svg class="toc-hchev" viewBox="0 0 16 16"><path d="M4 10L8 6L12 10"/></svg>'
+            '</span>'
             '</div>'
             f'<nav id="toc-nav">{"".join(toc_links)}</nav>'
             '</aside>'
-        )
-        toc_reopen_html = (
-            '<button id="toc-reopen-dock" class="toc-reopen-dock" type="button" title="展开目录" aria-label="展开目录" onclick="toggleTocCollapse()">'
-            '<svg class="icon-svg" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="14" y2="12"/><line x1="4" y1="18" x2="17" y2="18"/></svg>'
-            '<span>目录</span>'
-            '</button>'
         )
     else:
         reading_cls = "reading-layout reading-single"
@@ -1463,7 +1468,7 @@ def render_visual_report(
     )
 
     page_html = f"""<!DOCTYPE html>
-<html lang="zh-CN" data-style="{_esc(style_val)}" data-mode="{_esc(mode_val)}" data-scheme="{_esc(init_scheme)}" data-width="wide" data-toc-side="right" data-toc-collapsed="false" data-active-tab="report">
+<html lang="zh-CN" data-style="{_esc(style_val)}" data-mode="{_esc(mode_val)}" data-scheme="{_esc(init_scheme)}" data-width="wide" data-toc-side="right" data-toc-collapsed="false" data-toc-head-collapsed="false" data-active-tab="report">
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
@@ -1792,11 +1797,11 @@ def render_visual_report(
   .view {{ display: none; }}
   .view.active {{ display: block; }}
 
-  /* Focused Editorial Report View + Draggable Center Splitter + Bug-Free Collapsible TOC */
+  /* Focused Editorial Report View + Interactive Vertical & Horizontal TOC Dividers */
   .reading-layout {{
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 16px var(--toc-w);
-    gap: 0 clamp(14px, 1.8vw, 32px);
+    grid-template-columns: minmax(0, 1fr) 20px var(--toc-w);
+    gap: 0 clamp(12px, 1.5vw, 26px);
     align-items: start;
   }}
   .reading-layout .prose {{ order: 1; min-width: 0; max-width: var(--prose-max); width: 100%; }}
@@ -1804,59 +1809,86 @@ def render_visual_report(
   .reading-layout .toc-rail {{ order: 3; }}
 
   html[data-toc-side="left"] .reading-layout:not(.reading-single) {{
-    grid-template-columns: var(--toc-w) 16px minmax(0, 1fr);
+    grid-template-columns: var(--toc-w) 20px minmax(0, 1fr);
   }}
   html[data-toc-side="left"] .reading-layout .toc-rail {{ order: 1; }}
   html[data-toc-side="left"] .reading-layout .toc-splitter {{ order: 2; }}
   html[data-toc-side="left"] .reading-layout .prose {{ order: 3; }}
 
-  /* Strict specificity override so collapsing works identically on BOTH left & right sides */
-  html[data-toc-collapsed="true"] .reading-layout,
-  html[data-toc-collapsed="true"][data-toc-side="left"] .reading-layout:not(.reading-single),
+  /* Collapsed TOC: Keep the Vertical Splitter Line Beside Prose to Re-Expand Anytime */
+  html[data-toc-collapsed="true"] .reading-layout:not(.reading-single) {{
+    grid-template-columns: minmax(0, var(--prose-max)) 20px !important;
+    justify-content: center;
+  }}
+  html[data-toc-collapsed="true"][data-toc-side="left"] .reading-layout:not(.reading-single) {{
+    grid-template-columns: 20px minmax(0, var(--prose-max)) !important;
+    justify-content: center;
+  }}
   .reading-layout.reading-single {{
     grid-template-columns: minmax(0, var(--prose-max)) !important;
     justify-content: center;
   }}
-  html[data-toc-collapsed="true"] .toc-rail,
-  html[data-toc-collapsed="true"] .toc-splitter {{
+  html[data-toc-collapsed="true"] .toc-rail {{
     display: none !important;
   }}
 
-  /* Draggable Vertical Divider Strictly Between TOC & Prose */
+  /* Interactive Vertical Divider Strictly Between TOC & Prose (Resize + Collapse/Expand) */
   .toc-splitter {{
     position: sticky; top: 4.8rem;
     height: calc(100vh - 7.5rem); min-height: 220px;
     cursor: col-resize;
-    display: flex; align-items: stretch; justify-content: center;
+    display: flex; align-items: center; justify-content: center;
     touch-action: none;
   }}
-  .toc-splitter::after {{
+  html[data-toc-collapsed="true"] .toc-splitter {{
+    cursor: pointer;
+  }}
+  .toc-splitter::before {{
     content: "";
-    width: 1.5px; height: 100%;
+    position: absolute; top: 0; bottom: 0; left: 50%;
+    transform: translateX(-50%);
+    width: 1.5px;
     background: var(--line);
     border-radius: 2px;
     transition: background-color 0.14s, width 0.14s;
   }}
-  .toc-splitter:hover::after,
-  body.is-resizing .toc-splitter::after {{
-    width: 3px;
+  .toc-splitter:hover::before,
+  body.is-resizing .toc-splitter::before,
+  html[data-toc-collapsed="true"] .toc-splitter:hover::before {{
+    width: 2.5px;
     background: var(--accent);
   }}
-
-  /* Edge-Docked Expand TOC Button (Appears Right Where TOC Collapsed) */
-  .toc-reopen-dock {{
-    position: fixed; top: 5rem; right: 14px; z-index: 95;
-    display: none; align-items: center; gap: 0.35rem;
-    padding: 0.42rem 0.68rem;
-    border: 1px solid var(--line-strong); border-radius: var(--radius);
+  .toc-splitter-toggle {{
+    position: relative; z-index: 2;
+    width: 18px; height: 42px; padding: 0;
+    border: 1px solid var(--line-strong); border-radius: 999px;
     background: var(--bg); color: var(--muted);
-    font-size: 0.78rem; cursor: pointer;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.10);
-    transition: color 0.14s, border-color 0.14s, background-color 0.14s;
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer;
+    opacity: 0.72;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    transition: opacity 0.14s, color 0.14s, border-color 0.14s, background-color 0.14s, transform 0.14s;
   }}
-  .toc-reopen-dock:hover {{ color: var(--ink); border-color: var(--accent); background: var(--surface); }}
-  html[data-toc-side="left"] .toc-reopen-dock {{ left: 14px; right: auto; }}
-  html[data-active-tab="report"][data-toc-collapsed="true"] .toc-reopen-dock {{ display: inline-flex; }}
+  .toc-splitter:hover .toc-splitter-toggle,
+  .toc-splitter-toggle:focus-visible,
+  html[data-toc-collapsed="true"] .toc-splitter-toggle {{
+    opacity: 1;
+  }}
+  .toc-splitter-toggle:hover {{
+    color: var(--ink); border-color: var(--accent); background: var(--surface);
+  }}
+  .toc-chev {{
+    width: 11px; height: 11px; stroke: currentColor; fill: none;
+    stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+    transition: transform 0.16s ease;
+  }}
+  /* Chevron always points toward action direction:
+     Right+Open -> right (collapse); Right+Closed -> left (expand)
+     Left+Open  -> left (collapse);  Left+Closed  -> right (expand) */
+  html[data-toc-side="right"][data-toc-collapsed="true"] .toc-chev,
+  html[data-toc-side="left"][data-toc-collapsed="false"] .toc-chev {{
+    transform: rotate(180deg);
+  }}
 
   .article-header {{
     padding-bottom: 1.35rem;
@@ -1920,11 +1952,14 @@ def render_visual_report(
   }}
   .link-btn:hover {{ text-decoration: underline; }}
 
-  /* Quiet Outline TOC (No Duplicate Outer Vertical Line; Active Bar Hugs Center Splitter) */
+  /* Quiet Outline TOC + Collapsible Header Row Controlled by Horizontal Divider */
   .toc-rail {{ position: sticky; top: 4.8rem; max-height: calc(100vh - 6.2rem); overflow-y: auto; min-width: 0; }}
   .toc-head-bar {{
     display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
-    margin-bottom: 0.6rem; padding-bottom: 0.42rem; border-bottom: 1px solid var(--line);
+    padding-bottom: 0.22rem;
+  }}
+  html[data-toc-head-collapsed="true"] .toc-head-bar {{
+    display: none;
   }}
   .toc-head {{ font-size: 0.74rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }}
   .toc-actions {{ display: inline-flex; align-items: center; gap: 0.25rem; }}
@@ -1935,6 +1970,53 @@ def render_visual_report(
     cursor: pointer; padding: 0; transition: color 0.14s, background-color 0.14s, border-color 0.14s;
   }}
   .toc-act-btn:hover {{ color: var(--ink); background: var(--surface); border-color: var(--line); }}
+  /* Interactive Horizontal Divider Between TOC Title Row & TOC Links */
+  .toc-head-divider {{
+    position: relative;
+    height: 16px;
+    margin: 0.08rem 0 0.42rem;
+    cursor: row-resize;
+    display: flex; align-items: center; justify-content: center;
+    touch-action: none; user-select: none;
+  }}
+  .toc-head-divider::before {{
+    content: "";
+    position: absolute; left: 0; right: 0; top: 50%;
+    transform: translateY(-50%);
+    height: 1px;
+    background: var(--line);
+    transition: background-color 0.14s, height 0.14s;
+  }}
+  .toc-head-divider:hover::before,
+  .toc-head-divider:focus-visible::before {{
+    height: 2px;
+    background: var(--accent);
+  }}
+  .toc-hdiv-grip {{
+    position: relative; z-index: 2;
+    width: 34px; height: 13px;
+    border: 1px solid var(--line); border-radius: 999px;
+    background: var(--bg); color: var(--muted);
+    display: inline-flex; align-items: center; justify-content: center;
+    opacity: 0.65;
+    transition: opacity 0.14s, color 0.14s, border-color 0.14s, background-color 0.14s;
+  }}
+  .toc-head-divider:hover .toc-hdiv-grip,
+  .toc-head-divider:focus-visible .toc-hdiv-grip,
+  html[data-toc-head-collapsed="true"] .toc-hdiv-grip {{
+    opacity: 1;
+  }}
+  .toc-head-divider:hover .toc-hdiv-grip {{
+    color: var(--ink); border-color: var(--accent); background: var(--surface);
+  }}
+  .toc-hchev {{
+    width: 10px; height: 10px; stroke: currentColor; fill: none;
+    stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+    transition: transform 0.16s ease;
+  }}
+  html[data-toc-head-collapsed="true"] .toc-hchev {{
+    transform: rotate(180deg);
+  }}
   .toc-link, .toc-sub {{
     display: block; text-decoration: none; color: var(--muted); font-size: 0.84rem; line-height: 1.55;
     padding: 0.28rem 0.55rem; border-radius: var(--radius);
@@ -2156,8 +2238,10 @@ def render_visual_report(
   .back-top:hover {{ color: var(--ink); border-color: var(--ink); }}
 
   @media (max-width: 1024px) {{
-    .reading-layout, html[data-toc-side="left"] .reading-layout:not(.reading-single) {{ grid-template-columns: 1fr !important; }}
-    .toc-rail, .toc-splitter, .toc-reopen-dock {{ display: none !important; }}
+    .reading-layout, html[data-toc-side="left"] .reading-layout:not(.reading-single),
+    html[data-toc-collapsed="true"] .reading-layout:not(.reading-single),
+    html[data-toc-collapsed="true"][data-toc-side="left"] .reading-layout:not(.reading-single) {{ grid-template-columns: 1fr !important; }}
+    .toc-rail, .toc-splitter {{ display: none !important; }}
     .prose {{ max-width: none; }}
     .cols-2 {{ grid-template-columns: 1fr; gap: 1.6rem; }}
   }}
@@ -2170,7 +2254,7 @@ def render_visual_report(
   }}
   @media print {{
     html {{ font-size: 13.5px; }}
-    .topbar, .progress-line, .toc-rail, .toc-splitter, .toc-reopen-dock, .toolbar, .cite-popover, .back-top, .copy-btn, .report-foot, .ui-toast {{ display: none !important; }}
+    .topbar, .progress-line, .toc-rail, .toc-splitter, .toolbar, .cite-popover, .back-top, .copy-btn, .report-foot, .ui-toast {{ display: none !important; }}
     .view {{ display: none !important; }}
     .view.active {{ display: block !important; }}
     .reading-layout {{ display: block !important; }}
@@ -2199,7 +2283,7 @@ def render_visual_report(
     </div>
     <div class="controls">
       <div class="pop-wrap">
-        <button id="theme-picker-btn" class="theme-trigger" type="button" title="切换配色主题" aria-label="切换配色主题" aria-expanded="false" onclick="togglePopover('theme-menu', this)">
+        <button id="theme-picker-btn" class="theme-trigger" type="button" title="切换配色主题" aria-label="切换配色主题" aria-expanded="false" onclick="dicToggleMenu('theme-menu', this, event)">
           <span id="theme-dot-cur" class="theme-dot-cur sw-{_esc(style_val)}"></span>
         </button>
         <div id="theme-menu" class="menu-popover theme-menu" role="menu" aria-label="Theme style">
@@ -2228,7 +2312,7 @@ def render_visual_report(
       </button>
 
       <div class="pop-wrap">
-        <button id="ai-export-btn" class="icon-solo" type="button" title="导出给其他 AI 使用的结构化文件" aria-label="导出 AI 交接文件" aria-expanded="false" onclick="togglePopover('ai-menu', this)">
+        <button id="ai-export-btn" class="icon-solo" type="button" title="导出给其他 AI 使用的结构化文件" aria-label="导出 AI 交接文件" aria-expanded="false" onclick="dicToggleMenu('ai-menu', this, event)">
           <svg class="icon-svg" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 15l2 2 4-4"/></svg>
         </button>
         <div id="ai-menu" class="menu-popover ai-menu" role="menu" aria-label="AI Handoff Export">
@@ -2253,8 +2337,6 @@ def render_visual_report(
     </div>
   </div>
 </nav>
-
-{toc_reopen_html}
 
 <main class="page">
   <section id="view-report" class="view active">
@@ -2477,13 +2559,14 @@ def render_visual_report(
 
   function closeAllPopovers() {{
     document.querySelectorAll('.menu-popover.open').forEach(m => m.classList.remove('open'));
-    document.querySelectorAll('[aria-expanded="true"]').forEach(b => {{
+    document.querySelectorAll('.pop-wrap [aria-expanded="true"]').forEach(b => {{
       b.setAttribute('aria-expanded', 'false');
       b.classList.remove('open');
     }});
   }}
 
-  function togglePopover(menuId, triggerBtn) {{
+  function dicToggleMenu(menuId, triggerBtn, ev) {{
+    if (ev && ev.stopPropagation) ev.stopPropagation();
     const menu = document.getElementById(menuId);
     if (!menu) return;
     const willOpen = !menu.classList.contains('open');
@@ -2498,7 +2581,7 @@ def render_visual_report(
   }}
 
   document.addEventListener('click', ev => {{
-    if (!ev.target.closest('.pop-wrap')) closeAllPopovers();
+    if (!ev.target || !ev.target.closest || !ev.target.closest('.pop-wrap')) closeAllPopovers();
   }});
 
   function applyResolvedScheme(mode) {{
@@ -2547,8 +2630,11 @@ def render_visual_report(
     applyPageWidth(next, true);
   }}
 
+  let lastExpandedTocW = 280;
+
   function applyTocWidth(px) {{
     const clamped = Math.max(170, Math.min(520, Math.round(px)));
+    lastExpandedTocW = clamped;
     document.documentElement.style.setProperty('--toc-w', clamped + 'px');
     try {{ localStorage.setItem('dic_toc_w', String(clamped)); }} catch (e) {{}}
   }}
@@ -2562,10 +2648,27 @@ def render_visual_report(
     if (sideBtn) {{
       sideBtn.title = s === 'right' ? '移到左侧' : '移到右侧';
     }}
+    const splitToggle = document.getElementById('toc-splitter-toggle');
+    if (splitToggle) {{
+      splitToggle.setAttribute('aria-expanded', c ? 'false' : 'true');
+      splitToggle.title = c ? '展开目录' : '收起目录';
+    }}
     try {{
       localStorage.setItem('dic_toc_side', s);
       localStorage.setItem('dic_toc_collapsed', c ? '1' : '0');
     }} catch (e) {{}}
+    if (notify) showToast(notify);
+  }}
+
+  function applyTocHeadState(collapsed, notify) {{
+    const c = Boolean(collapsed);
+    document.documentElement.setAttribute('data-toc-head-collapsed', c ? 'true' : 'false');
+    const hdiv = document.getElementById('toc-head-divider');
+    if (hdiv) {{
+      hdiv.setAttribute('aria-expanded', c ? 'false' : 'true');
+      hdiv.title = c ? '展开目录标题栏（点击或向下拖动）' : '收起目录标题栏（点击或向上拖动）';
+    }}
+    try {{ localStorage.setItem('dic_toc_head_collapsed', c ? '1' : '0'); }} catch (e) {{}}
     if (notify) showToast(notify);
   }}
 
@@ -2579,21 +2682,44 @@ def render_visual_report(
   function toggleTocCollapse() {{
     const cur = document.documentElement.getAttribute('data-toc-collapsed') === 'true';
     const side = document.documentElement.getAttribute('data-toc-side') || 'right';
+    if (cur) applyTocWidth(lastExpandedTocW || 280);
     applyTocState(side, !cur, !cur ? '目录已收起' : '目录已展开');
+  }}
+
+  function toggleTocHeadCollapse() {{
+    const cur = document.documentElement.getAttribute('data-toc-head-collapsed') === 'true';
+    applyTocHeadState(!cur, !cur ? '目录标题栏已收起' : '目录标题栏已展开');
   }}
 
   (function initTocResizer() {{
     const splitter = document.getElementById('toc-splitter');
+    const splitToggle = document.getElementById('toc-splitter-toggle');
     const rail = document.getElementById('toc-rail');
     if (!splitter || !rail) return;
+
+    if (splitToggle) {{
+      splitToggle.addEventListener('pointerdown', ev => ev.stopPropagation());
+      splitToggle.addEventListener('click', ev => {{
+        ev.stopPropagation();
+        toggleTocCollapse();
+      }});
+    }}
+
     let dragging = false;
+    let moved = false;
+    let startedCollapsed = false;
     let startX = 0;
     let startW = 280;
+    let pendingSnapCollapse = false;
 
     splitter.addEventListener('pointerdown', ev => {{
+      if (ev.target && ev.target.closest && ev.target.closest('#toc-splitter-toggle')) return;
       dragging = true;
+      moved = false;
+      pendingSnapCollapse = false;
+      startedCollapsed = document.documentElement.getAttribute('data-toc-collapsed') === 'true';
       startX = ev.clientX;
-      startW = rail.getBoundingClientRect().width || 280;
+      startW = startedCollapsed ? 0 : (rail.getBoundingClientRect().width || lastExpandedTocW || 280);
       document.body.classList.add('is-resizing');
       if (splitter.setPointerCapture) splitter.setPointerCapture(ev.pointerId);
       ev.preventDefault();
@@ -2603,20 +2729,96 @@ def render_visual_report(
       if (!dragging) return;
       const side = document.documentElement.getAttribute('data-toc-side') || 'right';
       const delta = ev.clientX - startX;
-      const nextW = side === 'left' ? (startW + delta) : (startW - delta);
-      applyTocWidth(nextW);
+      if (Math.abs(delta) > 4) moved = true;
+      if (startedCollapsed) {{
+        const pullInward = side === 'left' ? delta : -delta;
+        if (pullInward > 26) {{
+          startedCollapsed = false;
+          startX = ev.clientX;
+          startW = Math.max(190, lastExpandedTocW || 280);
+          applyTocWidth(startW);
+          applyTocState(side, false, null);
+        }}
+        return;
+      }}
+      const rawW = side === 'left' ? (startW + delta) : (startW - delta);
+      if (rawW < 105) {{
+        pendingSnapCollapse = true;
+        document.documentElement.style.setProperty('--toc-w', '170px');
+      }} else {{
+        pendingSnapCollapse = false;
+        applyTocWidth(rawW);
+      }}
     }});
 
     function endDrag() {{
       if (!dragging) return;
       dragging = false;
       document.body.classList.remove('is-resizing');
+      const side = document.documentElement.getAttribute('data-toc-side') || 'right';
+      if (pendingSnapCollapse) {{
+        applyTocState(side, true, '目录已收起');
+      }}
     }}
     splitter.addEventListener('pointerup', endDrag);
     splitter.addEventListener('pointercancel', endDrag);
-    splitter.addEventListener('dblclick', () => {{
-      applyTocWidth(280);
-      showToast('目录宽度已重置');
+    splitter.addEventListener('click', ev => {{
+      if (ev.target && ev.target.closest && ev.target.closest('#toc-splitter-toggle')) return;
+      if (moved) {{ moved = false; return; }}
+      if (document.documentElement.getAttribute('data-toc-collapsed') === 'true') {{
+        toggleTocCollapse();
+      }}
+    }});
+    splitter.addEventListener('dblclick', ev => {{
+      if (ev.target && ev.target.closest && ev.target.closest('#toc-splitter-toggle')) return;
+      const isCol = document.documentElement.getAttribute('data-toc-collapsed') === 'true';
+      if (isCol) {{
+        toggleTocCollapse();
+      }} else {{
+        applyTocWidth(280);
+        showToast('目录宽度已重置');
+      }}
+    }});
+  }})();
+
+  (function initTocHeadDivider() {{
+    const hdiv = document.getElementById('toc-head-divider');
+    if (!hdiv) return;
+    let dragging = false;
+    let startY = 0;
+    let dragActed = false;
+
+    hdiv.addEventListener('pointerdown', ev => {{
+      dragging = true;
+      dragActed = false;
+      startY = ev.clientY;
+      if (hdiv.setPointerCapture) hdiv.setPointerCapture(ev.pointerId);
+    }});
+
+    hdiv.addEventListener('pointermove', ev => {{
+      if (!dragging || dragActed) return;
+      const dy = ev.clientY - startY;
+      const isCol = document.documentElement.getAttribute('data-toc-head-collapsed') === 'true';
+      if (dy < -14 && !isCol) {{
+        dragActed = true;
+        applyTocHeadState(true, '目录标题栏已收起');
+      }} else if (dy > 14 && isCol) {{
+        dragActed = true;
+        applyTocHeadState(false, '目录标题栏已展开');
+      }}
+    }});
+
+    hdiv.addEventListener('pointerup', () => {{ dragging = false; }});
+    hdiv.addEventListener('pointercancel', () => {{ dragging = false; dragActed = false; }});
+    hdiv.addEventListener('click', () => {{
+      if (dragActed) {{ dragActed = false; return; }}
+      toggleTocHeadCollapse();
+    }});
+    hdiv.addEventListener('keydown', ev => {{
+      if (ev.key === 'Enter' || ev.key === ' ') {{
+        ev.preventDefault();
+        toggleTocHeadCollapse();
+      }}
     }});
   }})();
 
@@ -2627,6 +2829,7 @@ def render_visual_report(
     let savedWidth = 'wide';
     let savedTocSide = 'right';
     let savedTocCollapsed = false;
+    let savedTocHeadCollapsed = false;
     let savedTocW = 280;
     try {{
       const m = localStorage.getItem('dic_mode');
@@ -2634,12 +2837,14 @@ def render_visual_report(
       const w = localStorage.getItem('dic_width');
       const ts = localStorage.getItem('dic_toc_side');
       const tc = localStorage.getItem('dic_toc_collapsed');
+      const thc = localStorage.getItem('dic_toc_head_collapsed');
       const tw = parseInt(localStorage.getItem('dic_toc_w') || '', 10);
       if (m === 'light' || m === 'dark' || m === 'system') savedMode = m;
       if (s && ['paper', 'swiss', 'nordic', 'sepia', 'mono'].includes(s)) savedStyle = s;
       if (w && WIDTH_ORDER.includes(w)) savedWidth = w;
       if (ts === 'left' || ts === 'right') savedTocSide = ts;
       if (tc === '1') savedTocCollapsed = true;
+      if (thc === '1') savedTocHeadCollapsed = true;
       if (Number.isFinite(tw) && tw >= 170 && tw <= 520) savedTocW = tw;
     }} catch (e) {{}}
     setStyle(savedStyle, false);
@@ -2647,6 +2852,7 @@ def render_visual_report(
     applyPageWidth(savedWidth, false);
     applyTocWidth(savedTocW);
     applyTocState(savedTocSide, savedTocCollapsed, null);
+    applyTocHeadState(savedTocHeadCollapsed, null);
     if (MEDIA_DARK && MEDIA_DARK.addEventListener) {{
       MEDIA_DARK.addEventListener('change', () => {{
         if (document.documentElement.getAttribute('data-mode') === 'system') {{
@@ -2733,13 +2939,36 @@ def render_visual_report(
     if (cntEl) cntEl.textContent = shown + '/' + rows.length;
   }}
 
+  function copyTextToClipboard(text) {{
+    if (navigator.clipboard && navigator.clipboard.writeText) {{
+      return navigator.clipboard.writeText(text).then(() => true).catch(() => copyViaTextarea(text));
+    }}
+    return Promise.resolve(copyViaTextarea(text));
+  }}
+
+  function copyViaTextarea(text) {{
+    try {{
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return Boolean(ok);
+    }} catch (e) {{
+      return false;
+    }}
+  }}
+
   function copyCite(eid, btn) {{
     const row = EXPORT_DATA.find(r => r.id === eid);
     if (!row) return;
     const text = '- [' + row.id + '] ' + row.title + ' (' + row.domain + ', ' + row.date + ') — ' + row.url;
-    if (navigator.clipboard && navigator.clipboard.writeText) {{
-      navigator.clipboard.writeText(text).catch(() => {{}});
-    }}
+    copyTextToClipboard(text);
     if (btn) {{
       btn.classList.add('copied');
       setTimeout(() => btn.classList.remove('copied'), 1200);
@@ -2766,15 +2995,13 @@ def render_visual_report(
 
   function copyAiHandoff() {{
     closeAllPopovers();
-    if (navigator.clipboard && navigator.clipboard.writeText) {{
-      navigator.clipboard.writeText(AI_HANDOFF_MD).then(() => {{
+    copyTextToClipboard(AI_HANDOFF_MD).then(ok => {{
+      if (ok) {{
         showToast('已复制 AI 交接上下文到剪贴板');
-      }}).catch(() => {{
+      }} else {{
         exportAiHandoff('md');
-      }});
-    }} else {{
-      exportAiHandoff('md');
-    }}
+      }}
+    }});
   }}
 
   function exportCsv() {{

@@ -1265,16 +1265,18 @@ def test_visualizer_fluid_layout_content_focus_and_brand_favicon(tmp_path: Path)
     # Embedded custom SVG favicon
     assert '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,' in html_txt
     assert "%23E05536" in html_txt
-    # Viewport-adaptive layout, Page Size, single-dot theme picker, AI export menu
+    # Viewport-adaptive layout, Page Size, single-dot theme picker, AI export menu (no native togglePopover clash)
     assert "--base-fs: clamp(" in html_txt and "--page-max: min(90vw, 1920px);" in html_txt
     assert 'id="theme-picker-btn"' in html_txt and 'id="theme-menu"' in html_txt
     assert 'id="ai-export-btn"' in html_txt and "function exportAiHandoff(" in html_txt
+    assert "function dicToggleMenu(" in html_txt and 'onclick="togglePopover(' not in html_txt
     assert 'id="page-size-btn"' in html_txt and "function cyclePageWidth()" in html_txt
-    # Draggable TOC splitter & docked reopen button (no topbar TOC collapse button)
-    assert 'id="toc-splitter"' in html_txt and 'id="toc-reopen-dock"' in html_txt
-    assert 'id="toc-toggle-top"' not in html_txt
+    # Interactive vertical TOC splitter (resize + collapse/expand) & horizontal TOC header divider (no reopen dock)
+    assert 'id="toc-splitter"' in html_txt and 'id="toc-splitter-toggle"' in html_txt
+    assert 'id="toc-head-divider"' in html_txt and "function toggleTocHeadCollapse()" in html_txt
+    assert 'id="toc-reopen-dock"' not in html_txt and 'id="toc-toggle-top"' not in html_txt
     assert 'id="toc-side-btn"' in html_txt and "function toggleTocSide()" in html_txt
-    assert 'id="toc-collapse-btn"' in html_txt and "function toggleTocCollapse()" in html_txt
+    assert "function toggleTocCollapse()" in html_txt
     # Report-content Visual Insights tab (`洞察`)
     assert '<section id="view-insights"' in html_txt
     assert 'aria-label="Report Section Depth"' in html_txt

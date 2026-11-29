@@ -34,7 +34,7 @@ Asking an AI agent directly to "search and summarize topic X" often leads to two
 | Uncalibrated LLM scoring | **Two-Stage Explainable 100-Point Scoring** (0–50 deterministic Python rule score + 0–50 fulltext LLM semantic rubric) |
 | Premature wrap-up & hallucinated links | **Tri-Stage Hard Verification Gates** (`gate_check.py`: `--stage breadth` enforces pre-fetch breadth; `--stage coverage` forces Delta search on gaps; `--stage report` blocks hallucinated `[E#]` IDs, truncation placeholders, and undisclosed prompt injections) |
 | Ephemeral one-off research | **Self-Evolving Source Flywheel** (`registry_cli.py` nominates newly discovered S/A-tier domains for promotion into `sources_registry.yaml` with OPML 2.0 export) |
-| Plain text walls hard to review or share | **Optional Minimalist Multi-Theme Visual HTML Report** (`visualizer.py` renders a zero-CDN, viewport-adaptive editorial report with 1-click Page Size switcher `标准/宽屏/铺满`, content-first Report view with Left/Right switchable & collapsible TOC, dedicated 8-chart Visual Analytics tab `图表` featuring Rule-vs-Semantic scatter quadrant, 5-axis radar, archetype donut, clickable 5×4 heatmap, timeline, and family leaderboard, plus Sources & Audit tabs, embedded brand favicon, 5 themes `paper|swiss|nordic|sepia|mono`, icon-only Light/Dark/System toggle, offline CSV export, and clean PDF print CSS) |
+| Plain text walls hard to review, share, or hand off to other AIs | **Optional Minimalist Multi-Theme Visual HTML Report & AI Handoff Export** (`visualizer.py` renders a zero-CDN, viewport-adaptive editorial report with 1-click Page Size switcher `标准/宽屏/铺满`, distraction-free Report view `正文` featuring Left/Right switchable TOC with center vertical splitter resize/collapse & horizontal TOC-header divider collapse, report-content Visual Analytics tab `洞察` [TL;DR cards, extracted quantitative metrics, section depth, key concepts, comparison tables hub], unified `信源` tab combining all source analytics charts with filterable Evidence Cards & CSV export, `审计` tab for relocated counterevidence/blind-spots/drops/hops, single-dot 5-theme picker `paper|swiss|nordic|sepia|mono`, embedded SVG favicon, and 1-click **AI Handoff Export** via `ledger.py export-ai` / topbar button producing structured XML-delimited Markdown `.md` & `.json` for downstream AI agents) |
 
 ---
 
@@ -155,8 +155,9 @@ python scripts/ledger.py export-brief --run-dir runs/<run_id> --out runs/<run_id
 python scripts/ledger.py verify-integrity --run-dir runs/<run_id>
 python scripts/gate_check.py --stage report --run-dir runs/<run_id> --report runs/<run_id>/report.md
 
-# 8. (Optional) Generate minimalist 5-theme visual HTML report (1-click Markdown cite, offline CSV & PDF print)
+# 8. (Optional) Generate minimalist 5-theme visual HTML report & structured AI Handoff package (.md / .json)
 python scripts/visualizer.py render --run-dir runs/<run_id> --style paper --theme system
+python scripts/ledger.py export-ai --run-dir runs/<run_id> --format md --out runs/<run_id>/ai_handoff.md
 
 # 9. Nominate new domains (with auto-detected RSS feeds), health-check feeds, list/diff runs & export OPML 2.0
 python scripts/registry_cli.py profile

@@ -176,16 +176,21 @@ python "<SKILL_DIR>/scripts/gate_check.py" --stage coverage --run-dir "<RUN_DIR>
    ```bash
    python "<SKILL_DIR>/scripts/gate_check.py" --stage report --run-dir "<RUN_DIR>" --report "<RUN_DIR>/report.md"
    ```
-4. **Optional — Minimalist Visual HTML Report**: When the user asks for a visual
-   report, shareable HTML, or PDF-printable deliverable (or by default in `ultra`
-   mode), render a standalone zero-CDN editorial report:
+4. **Optional — Minimalist Visual HTML Report & AI Handoff Export**: When the user asks
+   for a visual report, shareable HTML, PDF-printable deliverable, or downstream AI handoff
+   file (or by default in `ultra` mode), render the standalone zero-CDN editorial report
+   and/or export the AI-optimized handoff package:
    ```bash
    python "<SKILL_DIR>/scripts/visualizer.py" render --run-dir "<RUN_DIR>" --style paper --theme system
+   python "<SKILL_DIR>/scripts/ledger.py" export-ai --run-dir "<RUN_DIR>" --format md --out "<RUN_DIR>/ai_handoff.md"
    ```
-   Output: `<RUN_DIR>/report_visual.html` (5 editorial themes `paper|swiss|nordic|sepia|mono`,
-   icon-only Light/Dark/System switch, simplified SVG overview charts, floating
-   `[E#]` citation previews, multi-filter evidence ledger with offline CSV export,
-   audit trail, and PDF print CSS).
+   Output: `<RUN_DIR>/report_visual.html` (viewport-adaptive layout with Page Size
+   switcher, content-focused `正文` view with interactive vertical/horizontal TOC
+   dividers, report-content `洞察` visual analytics tab, consolidated `信源` source
+   charts + filterable ledger + CSV export, `审计` process/counterevidence/drop/hop tab,
+   single-dot 5-theme picker `paper|swiss|nordic|sepia|mono`, icon-only Light/Dark/System
+   switch, embedded AI Handoff export menu, SVG favicon, and PDF print CSS) and
+   `<RUN_DIR>/ai_handoff.md` (or `--format json`).
 
 ### Stage 6 — Source Flywheel, Feed Health & Recurring Diff
 - Nominate newly discovered S/A-tier domains (automatically surfacing auto-detected
