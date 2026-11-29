@@ -26,7 +26,7 @@ Asking an AI agent directly to "search and summarize topic X" often leads to two
 
 | Failure Mode | Deterministic Fix in `deep-intel-curator` |
 | :--- | :--- |
-| Shallow single-angle search | **Standardized 7-Factor Breadth Matrix** (`registry_cli.py matrix` + `breadth-plan` + `resources/source_matrix.yaml` sweep 36 bilingual platforms across 4 archetypes × 5 perspectives — `GitHub`, `Hugging Face`, `arXiv`, `OpenReview`, `Linux.do`, `V2EX`, `Zhihu`, `Xiaohongshu`, `HN`, `Reddit` — enforced by Gate 1 `--stage breadth` before deep fetching) |
+| Shallow single-angle search & domain lock-in | **Universal Dynamic Source Discovery + Optional Domain Packs**: Instead of hardcoding vertical platforms into the core, Stage 1a (`registry_cli.py discover-plan` + `ledger.py register-sources`) automatically discovers authoritative bodies, databases, vertical press, and practitioner communities for **any** field (finance, medicine, law, consumer, humanities, etc.), while hot domains like AI/Tech/Academic/Coding auto-load `resources/domain_packs/tech_ai_coding.yaml` (`GitHub`, `Hugging Face`, `arXiv`, `OpenReview`, `Linux.do`, `V2EX`, `HN`, etc.) |
 | Snippet-only skimming | **Tiered Full-Text Extraction** (`fetcher.py` saves clean Markdown on disk and tracks `fulltext_read` ratio inside the coverage gate) |
 | SEO farms & single-platform dominance | **Intent-Weighted 7-Factor Scoring + CJK/EN Dedup + RRF + Root-Domain Cap** (`scorer.py` evaluates authority, comprehensiveness, discussion volume, info volume, signal-to-noise, timeliness, and verifiability; penalizes clickbait/affiliate spam; caps any single root platform at ≤ 28% of Top-K; and reserves slots across all 5 perspectives & 4 archetypes) |
 | Uncalibrated LLM scoring | **Two-Stage Explainable 100-Point Scoring** (0–50 deterministic Python rule score + 0–50 fulltext LLM semantic rubric) |
@@ -189,9 +189,11 @@ deep-intel-curator/
 │   ├── workflow-source-hunt.md
 │   ├── scoring-rubric.md
 │   └── report-templates.md
-├── resources/                       # Editable domain & personal preference configs
-│   ├── source_matrix.yaml           # 7-factor 36-platform matrix & intent-weighted breadth bundles
-│   ├── sources_registry.yaml        # 29 bilingual seed high-signal RSS/official sources
+├── resources/                       # Universal core configs + optional hot-domain accelerator packs
+│   ├── source_matrix.yaml           # Universal 7-factor weights, 4 universal archetypes & cross-domain hubs
+│   ├── domain_packs/
+│   │   └── tech_ai_coding.yaml      # Optional hot-domain pack for AI / Tech / Academic / Programming
+│   ├── sources_registry.yaml        # Curated bilingual seed RSS/official sources
 │   ├── domain_tiers.yaml            # S/A/B/C authority tiers & content-farm blacklist
 │   └── profile.yaml                 # Default mode, languages, and integration hooks
 ├── examples/                        # Sample JSON contracts for plan & evidence cards

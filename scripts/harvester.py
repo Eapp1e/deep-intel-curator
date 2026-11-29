@@ -40,7 +40,9 @@ from _common import (
     INTENTS,
     PERSPECTIVES,
     RESOURCES_DIR,
+    detect_domain_pack,
     ensure_utf8_stdio,
+    load_effective_source_matrix,
     load_yaml,
     parse_date_utc,
     read_json,
@@ -803,27 +805,29 @@ DEFAULT_CHANNELS = ["hackernews", "arxiv", "hf_papers", "github", "v2ex", "jueji
 
 
 def cmd_harvest(args: argparse.Namespace) -> int:
-    matrix = load_yaml(RESOURCES_DIR / "source_matrix.yaml", {}) or {}
+    run_dir_path = Path(args.run_dir).expanduser().resolve() if args.run_dir else None
+    man = read_json(run_dir_path / "run_manifest.json", {}) if run_dir_path else {}
+    effective_intent = args.intent or (man or {}).get("intent") or "general"
+    effective_pack = args.domain if args.domain and args.domain != "auto" else (
+        (man or {}).get("domain_pack") or detect_domain_pack(args.query, "auto")
+    )
+
+    matrix = load_effective_source_matrix(domain_pack=effective_pack, run_dir=run_dir_path)
     intent_bundles = matrix.get("intent_bundles") or {}
+    discovered_platforms = matrix.get("discovered_platforms") or {}
     recommended_site_queries: list[str] = []
 
-    effective_intent = args.intent
-    if not effective_intent and args.run_dir:
-        man = read_json(Path(args.run_dir).expanduser().resolve() / "run_manifest.json", {}) or {}
-        effective_intent = man.get("intent") or "general"
-
-    if effective_intent and effective_intent in intent_bundles and args.channels == "default":
-        bundle = intent_bundles[effective_intent]
-        channels = [c for c in (bundle.get("channel_a") or DEFAULT_CHANNELS) if c in COLLECTORS]
+    bundle = intent_bundles.get(effective_intent) or intent_bundles.get("general") or {}
+    if args.channels == "default":
+        default_ch = ["rss"] if matrix["active_domain_pack"] == "universal" else DEFAULT_CHANNELS
+        channels = [c for c in (bundle.get("channel_a") or default_ch) if c in COLLECTORS]
+        for dom in list(discovered_platforms.keys())[:6]:
+            recommended_site_queries.append(f"site:{dom} {args.query}")
         for lang_sites in (bundle.get("channel_b_sites") or {}).values():
             for site_expr in lang_sites:
-                recommended_site_queries.append(f"{site_expr} {args.query}")
-    elif args.channels == "default":
-        channels = list(DEFAULT_CHANNELS)
-        bundle = intent_bundles.get("general") or {}
-        for lang_sites in (bundle.get("channel_b_sites") or {}).values():
-            for site_expr in lang_sites:
-                recommended_site_queries.append(f"{site_expr} {args.query}")
+                q_str = f"{site_expr} {args.query}"
+                if q_str not in recommended_site_queries:
+                    recommended_site_queries.append(q_str)
     else:
         channels = [c.strip().lower() for c in args.channels.split(",") if c.strip()]
         if "all" in channels:
@@ -928,6 +932,7 @@ def cmd_harvest(args: argparse.Namespace) -> int:
     output: dict[str, Any] = {
         "status": "ok",
         "query": args.query,
+        "domain_pack": matrix["active_domain_pack"],
         "intent": effective_intent or "general",
         "total_items": len(all_items),
         "channels": channel_report,
@@ -957,7 +962,12 @@ def build_parser() -> argparse.ArgumentParser:
     ph.add_argument(
         "--intent",
         choices=INTENTS,
-        help="Auto-select Channel A sources and Channel B site-scoped breadth queries from source_matrix.yaml",
+        help="Auto-select Channel A sources and Channel B site-scoped breadth queries from active source matrix",
+    )
+    ph.add_argument(
+        "--domain",
+        default="auto",
+        help="Domain pack: auto (default), universal, tech_ai_coding, or installed pack id",
     )
     ph.add_argument("--limit", type=int, default=10, help="Max items per channel")
     ph.add_argument("--days", type=int, help="Optional recency lookback window in days")

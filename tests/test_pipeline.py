@@ -14,6 +14,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 from _common import (  # noqa: E402
     canonicalize_locator,
+    detect_domain_pack,
     detect_prompt_injection,
     extract_source_family,
     recency_decay_score,
@@ -368,7 +369,7 @@ def test_full_anti_laziness_lifecycle(tmp_path: Path) -> None:
     assert any(b["domain"] == "thin-blog.example.net" for b in nom_data["blacklist_candidates"])
     assert not any(b["domain"] == "reuters.com" for b in nom_data["blacklist_candidates"])
 
-    # Breadth-first query plan generator covering Linux.do, V2EX, Zhihu, Xiaohongshu, GitHub
+    # Breadth-first query plan generator for AI/tech topic auto-activates tech_ai_coding pack
     bp_out = tmp_path / "breadth_plan.json"
     r_bp = _run_cli(
         "registry_cli.py", "breadth-plan",
@@ -376,8 +377,10 @@ def test_full_anti_laziness_lifecycle(tmp_path: Path) -> None:
         "--intent", "projects_tools", "--out", str(bp_out),
     )
     assert r_bp.returncode == 0
+    bp_data = json.loads(bp_out.read_text(encoding="utf-8"))
+    assert bp_data["domain_pack"] == "tech_ai_coding"
     bp_text = bp_out.read_text(encoding="utf-8")
-    for hub in ("site:linux.do", "site:v2ex.com", "site:zhihu.com", "site:xiaohongshu.com", "site:github.com"):
+    for hub in ("site:linux.do", "site:v2ex.com", "site:zhihu.com", "site:github.com"):
         assert hub in bp_text
 
     r_prom = _run_cli(
@@ -426,8 +429,8 @@ def test_full_anti_laziness_lifecycle(tmp_path: Path) -> None:
 def test_standardized_breadth_gate_and_7factor_intent_matrix(tmp_path: Path) -> None:
     """Verify 7-factor intent weighting, promo-spam penalty, and Gate 1 (--stage breadth)."""
     # 1. Dynamic 7-factor intent rankings shift sensibly between research_papers and product_experience
-    r_paper = _run_cli("registry_cli.py", "matrix", "--intent", "research_papers")
-    r_prod = _run_cli("registry_cli.py", "matrix", "--intent", "product_experience")
+    r_paper = _run_cli("registry_cli.py", "matrix", "--domain", "tech_ai_coding", "--intent", "research_papers")
+    r_prod = _run_cli("registry_cli.py", "matrix", "--domain", "tech_ai_coding", "--intent", "product_experience")
     assert r_paper.returncode == 0 and r_prod.returncode == 0
     paper_scores = {p["domain"]: p["composite_100"] for p in json.loads(r_paper.stdout)["platforms"]}
     prod_scores = {p["domain"]: p["composite_100"] for p in json.loads(r_prod.stdout)["platforms"]}
@@ -598,11 +601,136 @@ def test_scorer_root_domain_cap_and_archetype_balance() -> None:
     selected = [s for s in scored if s["selected_for_fetch"]]
     gh_selected = [s for s in selected if s["root_domain"] == "github.com"]
     ax_selected = [s for s in selected if s["root_domain"] == "arxiv.org"]
-    comm_selected = [s for s in selected if s["source_archetype"] == "high_discussion_community"]
+    comm_selected = [s for s in selected if s["source_archetype"] == "community_practitioner"]
     # Root cap for top_k=10 is ceil(10 * 0.28) = 3
     assert len(gh_selected) <= 3
     assert len(ax_selected) >= 2
     assert len(comm_selected) == 2
+
+
+def test_universal_non_tech_dynamic_source_discovery(tmp_path: Path) -> None:
+    """Verify non-tech domains run in universal mode with dynamic authority discovery and zero tech lock-in."""
+    # Word-boundary auto-detection: 'air' / 'main' / coffee MUST NOT falsely match tech_ai_coding
+    assert detect_domain_pack("AI Agent 框架与开源论文") == "tech_ai_coding"
+    assert detect_domain_pack("家用半自动意式咖啡机选购指南") == "universal"
+    assert detect_domain_pack("GLP-1 clinical trial safety and air travel nutrition") == "universal"
+
+    runs_dir = tmp_path / "runs"
+    r_init = _run_cli(
+        "ledger.py", "init",
+        "--topic", "家用半自动意式咖啡机选购指南",
+        "--mode", "radar",
+        "--intent", "product_experience",
+        "--domain", "auto",
+        "--out-dir", str(runs_dir),
+    )
+    assert r_init.returncode == 0
+    init_meta = json.loads(r_init.stdout)
+    assert init_meta["domain_pack"] == "universal"
+    assert init_meta["dynamic_source_discovery_required"] is True
+    run_dir = Path(init_meta["run_dir"])
+
+    # Stage 1a: discover-plan produces universal 4-archetype meta-discovery queries
+    r_dp = _run_cli(
+        "registry_cli.py", "discover-plan",
+        "--topic", "家用半自动意式咖啡机", "--en-topic", "home espresso machine",
+        "--run-dir", str(run_dir),
+    )
+    assert r_dp.returncode == 0
+    dp_data = json.loads(r_dp.stdout)
+    assert dp_data["detected_domain_pack"] == "universal"
+    assert dp_data["mandatory_before_breadth_plan"] is True
+    assert len(dp_data["discovery_queries"]) == 4
+
+    # Gate 1 MUST block if dynamic sources have NOT been discovered yet
+    r_b_block = _run_cli("gate_check.py", "--stage", "breadth", "--run-dir", str(run_dir))
+    assert r_b_block.returncode == 2
+    assert any(f["check"] == "dynamic_sources_discovered" for f in json.loads(r_b_block.stdout)["failures"])
+
+    # Register dynamically discovered coffee/espresso domain authorities
+    coffee_sources = [
+        {
+            "domain": "sca.coffee", "name": "Specialty Coffee Association",
+            "archetype": "primary_authoritative", "lang": "en",
+            "authority": 9.5, "comprehensiveness": 9.0, "discussion_volume": 5.5,
+            "info_volume": 8.0, "signal_to_noise": 9.5, "timeliness": 7.5, "verifiability": 9.5,
+        },
+        {
+            "domain": "espressodata.org", "name": "Espresso Thermal Benchmarks",
+            "archetype": "structured_data_artifacts", "lang": "en",
+            "authority": 8.8, "comprehensiveness": 8.6, "discussion_volume": 6.5,
+            "info_volume": 8.2, "signal_to_noise": 9.0, "timeliness": 8.0, "verifiability": 9.4,
+        },
+        {
+            "domain": "home-barista.com", "name": "Home-Barista Forum",
+            "archetype": "community_practitioner", "lang": "en",
+            "authority": 8.6, "comprehensiveness": 9.2, "discussion_volume": 9.4,
+            "info_volume": 9.0, "signal_to_noise": 8.8, "timeliness": 8.5, "verifiability": 8.5,
+        },
+        {
+            "domain": "smzdm.com", "name": "什么值得买",
+            "archetype": "community_practitioner", "lang": "zh",
+            "authority": 7.4, "comprehensiveness": 8.6, "discussion_volume": 9.2,
+            "info_volume": 9.4, "signal_to_noise": 7.0, "timeliness": 9.0, "verifiability": 7.4,
+        },
+    ]
+    r_reg = _run_cli("ledger.py", "register-sources", "--run-dir", str(run_dir), "--json", json.dumps(coffee_sources))
+    assert r_reg.returncode == 0
+    assert json.loads(r_reg.stdout)["total_discovered_sources"] == 4
+
+    # Stage 1b: breadth-plan dynamically uses discovered coffee authorities & has ZERO tech site leakage
+    bp_file = tmp_path / "coffee_bp.json"
+    r_bp = _run_cli(
+        "registry_cli.py", "breadth-plan",
+        "--run-dir", str(run_dir),
+        "--topic", "家用半自动意式咖啡机", "--en-topic", "home espresso machine",
+        "--intent", "product_experience", "--out", str(bp_file),
+    )
+    assert r_bp.returncode == 0
+    bp_text = bp_file.read_text(encoding="utf-8")
+    assert "site:sca.coffee" in bp_text
+    assert "site:home-barista.com" in bp_text
+    assert "site:smzdm.com" in bp_text
+    for tech_only in ("site:github.com", "site:arxiv.org", "site:linux.do", "site:v2ex.com", "site:openreview.net"):
+        assert tech_only not in bp_text
+
+    assert _run_cli("ledger.py", "plan", "--run-dir", str(run_dir), "--file", str(bp_file)).returncode == 0
+
+    # Ingest 12 bilingual coffee items across all 4 universal archetypes
+    coffee_items = [
+        ("https://sca.coffee/research/espresso-extraction-standard", "SCA Official Espresso Extraction Standards", "primary_official", "en"),
+        ("https://espressodata.org/benchmarks/pid-thermal-2026", "2026 PID Boiler Thermal Stability Benchmark", "data_benchmarks", "en"),
+        ("https://espressodata.org/specs/dual-boiler-matrix", "Dual Boiler Pressure Profile Spec Sheet", "data_benchmarks", "en"),
+        ("https://reuters.com/business/retail/specialty-coffee-appliances-2026", "Home Espresso Market Reliability Report", "domain_analysis", "en"),
+        ("https://home-barista.com/espresso-machines/long-term-review-2026", "3-Year Long-Term Reliability Review on Home-Barista", "community_feedback", "en"),
+        ("https://home-barista.com/espresso-machines/pump-failure-pitfalls", "Common Vibratory Pump Failure Modes and Repairs", "counterevidence", "en"),
+        ("https://www.reddit.com/r/espresso/comments/esp2026/buying_guide/", "r/espresso 2026 Honest Buying Guide", "community_feedback", "en"),
+        ("https://www.caixin.com/2026-11-20/coffee-appliance-supply-chain.html", "财新：家用咖啡机供应链与国产品牌实测调查", "domain_analysis", "zh"),
+        ("https://post.smzdm.com/p/coffee2026/", "什么值得买：万元内半自动咖啡机拆机实测对比", "community_feedback", "zh"),
+        ("https://www.zhihu.com/question/coffee2026", "知乎：半自动意式咖啡机两年真实维护成本与避坑", "counterevidence", "zh"),
+        ("https://www.xiaohongshu.com/explore/coffee991", "小红书：新手家用半自动咖啡机踩坑总结", "community_feedback", "zh"),
+        ("https://www.bilibili.com/video/BV1coffee2026", "B站：温控实测与蒸汽打奶泡横向拆解对比", "data_benchmarks", "zh"),
+    ]
+    batch = [
+        {"url": u, "title": t, "perspective": p, "lang": lg, "published_at": "2026-11-22"}
+        for u, t, p, lg in coffee_items
+    ]
+    assert _run_cli("ledger.py", "ingest", "--run-dir", str(run_dir), "--json", json.dumps(batch)).returncode == 0
+
+    r_sc = _run_cli("scorer.py", "score", "--run-dir", str(run_dir))
+    assert r_sc.returncode == 0
+    sc_out = json.loads(r_sc.stdout)
+    assert sc_out["domain_pack"] == "universal"
+    assert len(sc_out["selected_archetypes"]) == 4
+
+    # Gate 1 MUST now PASS with all 4 universal archetypes & bilingual coverage
+    r_b_ok = _run_cli("gate_check.py", "--stage", "breadth", "--run-dir", str(run_dir))
+    assert r_b_ok.returncode == 0, r_b_ok.stdout
+    ok_res = json.loads(r_b_ok.stdout)
+    assert ok_res["passed"] is True
+    assert ok_res["domain_pack"] == "universal"
+    assert ok_res["metrics"]["discovered_sources"] == 4
+    assert len(ok_res["metrics"]["raw_archetypes_covered"]) == 4
 
 
 def test_visualizer_xss_and_unsafe_url_neutralization(tmp_path: Path) -> None:

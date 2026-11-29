@@ -26,7 +26,7 @@
 
 | 传统 AI 搜索痛点 | `deep-intel-curator` 的工程化解法 |
 | :--- | :--- |
-| 单一视角浅搜、信源广度不足 | **标准化七维信源路由矩阵 + 广度硬门禁**：内置 36 个中英文平台的 `source_matrix.yaml`（权威度 / 全面度 / 讨论量 / 信息量 / 信噪比 / 时效响应 / 可核验度），按调研意图动态赋权，通过 `registry_cli.py breadth-plan` 覆盖 `GitHub`、`Hugging Face`、`arXiv`、`OpenReview`、`Linux.do`、`V2EX`、`知乎`、`小红书`、`HN`、`Reddit`，并由 Gate 1（`--stage breadth`）在深挖前硬验收 |
+| 单一视角浅搜、被预设站点局限 | **全领域通用动态寻源 + 热门领域加速包**：核心不写死垂直站点，任何领域（金融、医疗、法律、消费、设计、人文等）在 Stage 1a 通过 `discover-plan` + `register-sources` 自动摸底该领域的权威机构、数据库、垂直媒体与实战社区；同时在 **AI / 科技 / 学术 / 编程** 等高频领域自动加载 `resources/domain_packs/tech_ai_coding.yaml` 加速包（`GitHub`、`Hugging Face`、`arXiv`、`OpenReview`、`Linux.do`、`V2EX`、`HN` 等） |
 | 只看摘要不读原文 | **分级正文穿透抽取**：`fetcher.py` 将清洗后的 Markdown 落盘，`fulltext_read` 比例直接纳入覆盖度硬门禁校验 |
 | SEO 农场刷屏与单平台霸榜 | **分意图七维打分 + 中英文近重复聚类 + RRF + 单根域上限**：`scorer.py` 剔除内容农场与营销引流帖、给无投票源（如 arXiv）提供均势补偿、限制单根域占比 ≤ 28%，并按五视角 × 四原型双层保底选池 |
 | 大模型拍脑袋打分漂移 | **两段式可解释 100 分体系**：Python 确定性规则初筛（0–50 分）+ LLM 原文分批精读深度评估（0–50 分） |
@@ -189,9 +189,11 @@ deep-intel-curator/
 │   ├── workflow-source-hunt.md
 │   ├── scoring-rubric.md
 │   └── report-templates.md
-├── resources/                       # 可自定义领域与偏好配置
-│   ├── source_matrix.yaml           # 七维 36 平台评估矩阵与分意图广度路由包（含 Linux.do/知乎/小红书/V2EX/GitHub）
-│   ├── sources_registry.yaml        # 预置 29 个中英文高信号种子 RSS/官方源
+├── resources/                       # 全领域通用配置 + 可扩展热门领域加速包
+│   ├── source_matrix.yaml           # 通用七维评估权重、四大普适信源象限与跨领域通用平台
+│   ├── domain_packs/
+│   │   └── tech_ai_coding.yaml      # AI / 科技 / 学术 / 编程热门领域优化加速包
+│   ├── sources_registry.yaml        # 预置中英文高信号种子 RSS/官方源
 │   ├── domain_tiers.yaml            # S/A/B/C 域名权威度分级与内容农场黑名单
 │   └── profile.yaml                 # 默认模式、语种及外接集成配置
 ├── examples/                        # 检索计划与证据卡标准 JSON 示例

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from _common import (
+    ARCHETYPES,
     INTENTS,
     MODE_CONFIGS,
     PERSPECTIVES,
@@ -29,10 +30,12 @@ from _common import (
     canonicalize_locator,
     compute_source_id,
     contains_secret,
+    detect_domain_pack,
     ensure_utf8_stdio,
     extract_domain,
     extract_source_family,
     grade_from_score,
+    normalize_archetype,
     now_utc_iso,
     read_json,
     read_jsonl,
@@ -77,12 +80,15 @@ def cmd_init(args: argparse.Namespace) -> int:
     (run_dir / "fulltexts").mkdir(exist_ok=True)
 
     mode_cfg = dict(MODE_CONFIGS[args.mode])
+    domain_pack = detect_domain_pack(args.topic, args.domain)
     manifest = {
-        "schema_version": "2.1.0",
+        "schema_version": "2.2.0",
         "run_id": run_name,
         "topic": args.topic,
         "mode": args.mode,
         "intent": args.intent,
+        "domain_pack": domain_pack,
+        "discovered_sources_count": 0,
         "languages": [lang.strip() for lang in args.languages.split(",") if lang.strip()],
         "anchor_date": anchor_date,
         "created_utc": now_utc_iso(),
@@ -92,6 +98,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         "coverage_override_used": False,
         "thresholds": mode_cfg,
         "artifacts": {
+            "discovered_sources": "discovered_sources.json",
             "query_matrix": "query_matrix.json",
             "hops": "hops.jsonl",
             "raw_items": "raw_items.jsonl",
@@ -104,7 +111,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     }
     _save_manifest(run_dir, manifest)
 
-    write_json(run_dir / "query_matrix.json", {"topic": args.topic, "anchor_date": anchor_date, "intent": args.intent, "queries": []})
+    write_json(run_dir / "discovered_sources.json", {"topic": args.topic, "domain_pack": domain_pack, "sources": []})
+    write_json(run_dir / "query_matrix.json", {"topic": args.topic, "anchor_date": anchor_date, "intent": args.intent, "domain_pack": domain_pack, "queries": []})
     for fname in ("hops.jsonl", "raw_items.jsonl", "scored_candidates.jsonl", "dropped_items.jsonl", "evidence_cards.jsonl"):
         (run_dir / fname).write_text("", encoding="utf-8")
 
@@ -114,10 +122,101 @@ def cmd_init(args: argparse.Namespace) -> int:
         "anchor_date": anchor_date,
         "mode": args.mode,
         "intent": args.intent,
+        "domain_pack": domain_pack,
+        "dynamic_source_discovery_required": (domain_pack == "universal"),
         "required_perspectives": mode_cfg["required_perspectives"],
         "min_raw_candidates": mode_cfg["min_raw_candidates"],
         "min_archetypes": mode_cfg["min_archetypes"],
         "min_independent_domains": mode_cfg["min_independent_domains"],
+    }, ensure_ascii=False, indent=2))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# register-sources (Stage 1a Dynamic Domain Authority Landscape)
+# ---------------------------------------------------------------------------
+
+def cmd_register_sources(args: argparse.Namespace) -> int:
+    run_dir = Path(args.run_dir).expanduser().resolve()
+    manifest = _load_manifest(run_dir)
+    disc_path = run_dir / "discovered_sources.json"
+    current = read_json(disc_path, {"topic": manifest["topic"], "domain_pack": manifest.get("domain_pack", "universal"), "sources": []}) or {}
+    existing_map: dict[str, dict[str, Any]] = {
+        str(s.get("domain", "")).lower(): s for s in (current.get("sources") or []) if s.get("domain")
+    }
+
+    if args.file:
+        payload = json.loads(Path(args.file).read_text(encoding="utf-8"))
+    elif args.json:
+        payload = json.loads(args.json)
+    else:
+        payload = json.loads(sys.stdin.read())
+
+    rows = payload["sources"] if isinstance(payload, dict) and "sources" in payload else (payload if isinstance(payload, list) else [payload])
+    if not rows:
+        raise SystemExit("ERROR: register-sources payload must be a non-empty list of source objects.")
+
+    factors_7 = ("authority", "comprehensiveness", "discussion_volume", "info_volume", "signal_to_noise", "timeliness", "verifiability")
+    added = 0
+    updated = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        raw_dom = str(row.get("domain") or "").strip()
+        url_val = str(row.get("url") or "").strip()
+        dom = extract_domain(raw_dom or url_val)
+        if not dom:
+            continue
+        arch = normalize_archetype(row.get("archetype"))
+        entry: dict[str, Any] = {
+            "domain": dom,
+            "name": str(row.get("name") or dom).strip(),
+            "archetype": arch,
+            "lang": str(row.get("lang") or "en").strip().lower(),
+            "access": str(row.get("access") or "site_search").strip().lower(),
+            "best_for": [str(x).strip() for x in (row.get("best_for") or [manifest.get("intent", "general")]) if str(x).strip()],
+            "feed_url": str(row.get("feed_url") or "").strip(),
+            "rationale": str(row.get("rationale") or row.get("notes") or "").strip(),
+            "registered_utc": now_utc_iso(),
+        }
+        for fk in factors_7:
+            raw_val = row.get(fk, 7.5)
+            try:
+                num = float(raw_val)
+            except (TypeError, ValueError):
+                num = 7.5
+            entry[fk] = round(min(10.0, max(1.0, num)), 2)
+
+        if dom in existing_map:
+            updated += 1
+        else:
+            added += 1
+        existing_map[dom] = entry
+
+    all_sources = list(existing_map.values())
+    arch_dist: dict[str, int] = {}
+    for s in all_sources:
+        a = s["archetype"]
+        arch_dist[a] = arch_dist.get(a, 0) + 1
+
+    write_json(disc_path, {
+        "topic": manifest["topic"],
+        "domain_pack": manifest.get("domain_pack", "universal"),
+        "updated_utc": now_utc_iso(),
+        "sources": all_sources,
+    })
+    manifest["discovered_sources_count"] = len(all_sources)
+    if manifest.get("current_stage") == "stage_0_anchored":
+        manifest["current_stage"] = "stage_1a_sources_discovered"
+    _save_manifest(run_dir, manifest)
+
+    print(json.dumps({
+        "status": "ok",
+        "added": added,
+        "updated": updated,
+        "total_discovered_sources": len(all_sources),
+        "archetypes": arch_dist,
+        "file": str(disc_path),
     }, ensure_ascii=False, indent=2))
     return 0
 
@@ -571,8 +670,14 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     ft_files = list((run_dir / "fulltexts").glob("*.md")) if (run_dir / "fulltexts").exists() else []
 
-    if not matrix.get("queries"):
-        next_step = "Run `registry_cli.py breadth-plan` then `ledger.py plan` with a 5-perspective bilingual query matrix."
+    disc = read_json(run_dir / "discovered_sources.json", {"sources": []}) or {"sources": []}
+    disc_cnt = len(disc.get("sources") or [])
+    domain_pack = manifest.get("domain_pack", "universal")
+
+    if domain_pack == "universal" and disc_cnt < 4 and not matrix.get("queries"):
+        next_step = "Run Stage 1a: `registry_cli.py discover-plan`, search domain authorities, then `ledger.py register-sources`."
+    elif not matrix.get("queries"):
+        next_step = "Run `registry_cli.py breadth-plan --run-dir <run_dir>` then `ledger.py plan`."
     elif not raw_items:
         next_step = "Execute Channel A (`harvester.py`) + Channel B (`search_web` site sweeps) and run `ledger.py ingest`."
     elif not scored:
@@ -592,6 +697,8 @@ def cmd_status(args: argparse.Namespace) -> int:
         "topic": manifest["topic"],
         "mode": manifest["mode"],
         "intent": manifest.get("intent", "general"),
+        "domain_pack": domain_pack,
+        "discovered_sources_count": disc_cnt,
         "anchor_date": manifest["anchor_date"],
         "current_stage": manifest["current_stage"],
         "queries_planned": len(matrix.get("queries", [])),
@@ -679,12 +786,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--topic", required=True)
     p_init.add_argument("--mode", choices=sorted(MODE_CONFIGS), default="deep-dive")
     p_init.add_argument("--intent", choices=INTENTS, default="general", help="Intent profile for 7-factor source weighting & breadth routing")
+    p_init.add_argument("--domain", default="auto", help="Domain pack: auto (default), universal, tech_ai_coding, or installed pack id")
     p_init.add_argument("--out-dir", default="runs")
     p_init.add_argument("--name", help="Optional custom run folder name")
     p_init.add_argument("--languages", default="zh,en", help="Comma-separated language codes")
     p_init.add_argument("--anchor-date", help="Override YYYY-MM-DD temporal anchor")
     p_init.add_argument("--force", action="store_true")
     p_init.set_defaults(func=cmd_init)
+
+    p_rs = sub.add_parser("register-sources", help="Register dynamically discovered domain-specific authoritative sources for this run")
+    p_rs.add_argument("--run-dir", required=True)
+    p_rs.add_argument("--file", help="Path to JSON file of discovered sources")
+    p_rs.add_argument("--json", help="Inline JSON string of discovered sources")
+    p_rs.set_defaults(func=cmd_register_sources)
 
     p_plan = sub.add_parser("plan", help="Register Stage 1 orthogonal query matrix")
     p_plan.add_argument("--run-dir", required=True)

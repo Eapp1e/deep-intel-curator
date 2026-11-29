@@ -58,28 +58,45 @@ Read ONLY the playbook matching the active mode plus
 Replace `<SKILL_DIR>` with this skill's directory path and `<RUN_DIR>` with the
 run path returned by Stage 0.
 
-### Stage 0 — Temporal Anchor & Intent Initialization
+### Stage 0 — Temporal Anchor, Domain & Intent Initialization
 1. Inspect `./resources/profile.yaml` if custom preferences exist.
-2. Initialize a persistent run directory with explicit research `--intent`
-   (`general` | `projects_tools` | `research_papers` | `industry_news` | `product_experience`):
+2. Initialize a persistent run directory (`--domain auto` automatically selects
+   `universal` dynamic-discovery mode for any general field — finance, medicine,
+   law, consumer goods, design, humanities, business — or activates an optional
+   hot-domain accelerator pack such as `tech_ai_coding` for AI/tech/academic/coding):
    ```bash
-   python "<SKILL_DIR>/scripts/ledger.py" init --topic "<TOPIC>" --mode "<MODE>" --intent "<INTENT>" --out-dir "<WORK_DIR>/runs"
+   python "<SKILL_DIR>/scripts/ledger.py" init --topic "<TOPIC>" --mode "<MODE>" --intent "<INTENT>" --domain auto --out-dir "<WORK_DIR>/runs"
    ```
 
-### Stage 1 — Standardized 7-Factor Breadth Query Matrix (先广度，后深度)
-1. *(Optional audit)* Inspect the calibrated 7-factor platform ranking (`authority`,
-   `comprehensiveness`, `discussion_volume`, `info_volume`, `signal_to_noise`,
-   `timeliness`, `verifiability`) for the active intent:
+### Stage 1 — Standardized Two-Phase Source Discovery & Breadth Matrix (先寻源、再广度、后深度)
+1. **Stage 1a — Dynamic Domain Authority Discovery** *(Mandatory when `domain_pack == "universal"`; optional subfield enrichment when a pack is active)*:
+   Never rely solely on preset websites. Generate 4 domain-agnostic meta-discovery
+   queries to identify THIS specific field's real authoritative institutions,
+   databases/benchmarks, vertical publications, and active practitioner forums:
    ```bash
-   python "<SKILL_DIR>/scripts/registry_cli.py" matrix --intent "<INTENT>" --limit 15
+   python "<SKILL_DIR>/scripts/registry_cli.py" discover-plan \
+     --topic "<ZH_TOPIC>" --en-topic "<EN_TOPIC>" --run-dir "<RUN_DIR>"
    ```
-2. Generate the standardized 10-step **Breadth-First** bilingual matrix (`B1..B10`)
-   spanning all 4 source archetypes × 5 orthogonal perspectives across `GitHub`,
-   `Hugging Face`, `arXiv`, `OpenReview`, `Linux.do`, `V2EX`, `Zhihu`,
-   `Xiaohongshu`, `Bilibili`, `HN`, `Reddit`, and curated RSS:
+   Run those meta-queries via `search_web`, evaluate the discovered authorities on
+   the **7 universal factors** (`authority`, `comprehensiveness`, `discussion_volume`,
+   `info_volume`, `signal_to_noise`, `timeliness`, `verifiability`) across the
+   **4 universal archetypes** (`primary_authoritative`, `structured_data_artifacts`,
+   `deep_editorial`, `community_practitioner`), and register them for this run:
+   ```bash
+   python "<SKILL_DIR>/scripts/ledger.py" register-sources --run-dir "<RUN_DIR>" --file "<DISCOVERED_SOURCES.json>"
+   ```
+   *(Optional audit)* Inspect effective ranked platforms (`discovered_sources.json`
+   + optional domain pack + universal base):
+   ```bash
+   python "<SKILL_DIR>/scripts/registry_cli.py" matrix --run-dir "<RUN_DIR>" --intent "<INTENT>" --limit 15
+   ```
+2. **Stage 1b — Dynamic Breadth-First Query Matrix (`B1..B10`)**:
+   Generate a bilingual matrix automatically tailored to the run's discovered
+   authorities (or hot-domain accelerator pack) across all 4 universal archetypes
+   × 5 orthogonal perspectives:
    ```bash
    python "<SKILL_DIR>/scripts/registry_cli.py" breadth-plan \
-     --topic "<ZH_TOPIC>" --en-topic "<EN_TOPIC>" --intent "<INTENT>" \
+     --run-dir "<RUN_DIR>" --topic "<ZH_TOPIC>" --en-topic "<EN_TOPIC>" --intent "<INTENT>" \
      --out "<RUN_DIR>/plan_input.json"
    ```
 3. Refine `<RUN_DIR>/plan_input.json` if needed and register it (exits `2` if any
@@ -89,23 +106,25 @@ run path returned by Stage 0.
    ```
 
 ### Stage 2 — Dual-Channel Breadth Harvesting & Gate 1 (Breadth Gate)
-- **Channel A (Keyless Vertical APIs)**: Run concurrent harvester across HN, arXiv,
-  Hugging Face Daily Papers, GitHub, V2EX, Juejin, RSS (auto-inherits run intent):
+- **Channel A (Adaptive Vertical & RSS Harvester)**: Auto-adapts to `domain_pack`
+  (`tech_ai_coding` runs keyless HN/arXiv/HF Papers/GitHub/V2EX/Juejin/RSS;
+  `universal` runs domain-neutral RSS + configured L1 search engines and outputs
+  site-scoped queries from `<RUN_DIR>/discovered_sources.json` without tech-only noise):
   ```bash
   python "<SKILL_DIR>/scripts/harvester.py" harvest --query "<QUERY>" --run-dir "<RUN_DIR>"
   ```
-- **Channel B (Bilingual & Walled-Garden Breadth Sweep)**: Execute host `search_web`
+- **Channel B (Bilingual & Site-Scoped Breadth Sweep)**: Execute host `search_web`
   (and parallel `research` subagents for `deep-dive`/`ultra`) covering `B1..B10`
-  (`site:linux.do`, `site:v2ex.com`, `site:zhihu.com`, `site:xiaohongshu.com`,
-  `site:reddit.com`, `site:github.com`, `site:news.ycombinator.com`, `site:openreview.net`),
-  ingesting batches and recording hops:
+  across the domain's discovered authorities and cross-domain hubs, ingesting
+  batches and recording hops:
   ```bash
   python "<SKILL_DIR>/scripts/ledger.py" ingest --run-dir "<RUN_DIR>" --file "<BATCH.json>" --channel web --perspective "<PERSPECTIVE>"
   python "<SKILL_DIR>/scripts/ledger.py" add-hop --run-dir "<RUN_DIR>" --hop-type seed --perspective "<PERSPECTIVE>" --channel web --query "<QUERY>" --hits-count <N>
   ```
-- **Stage 3a Pre-Selection + Gate 1 (Breadth Hard Gate)**: Score with 7-factor intent
-  weights + root-domain cap (`<= 28%` Top-K), then verify breadth BEFORE fulltext fetch
-  (exits `2` if raw pool, root domains, bilingual split, or archetype breadth is short):
+- **Stage 3a Pre-Selection + Gate 1 (Breadth Hard Gate)**: Score using the effective
+  7-factor matrix (`discovered_sources.json` takes top priority) + root-domain cap
+  (`<= 28%` Top-K), then verify breadth BEFORE fulltext fetch (exits `2` if dynamic
+  source discovery, raw pool, root domains, bilingual split, or archetype breadth is short):
   ```bash
   python "<SKILL_DIR>/scripts/scorer.py" score --run-dir "<RUN_DIR>"
   python "<SKILL_DIR>/scripts/gate_check.py" --stage breadth --run-dir "<RUN_DIR>"

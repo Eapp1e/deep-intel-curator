@@ -4,26 +4,29 @@ Use when the user asks: "Where should I follow/subscribe to stay on top of <DOMA
 Goal: Deliver an empirically tested, tiered source map — NEVER recommend a site
 solely from training memory without live verification!
 
-## Standardized Execution Steps (Strict Breadth → Verification → Tiering SOP)
+## Standardized Execution Steps (Universal Dynamic Discovery → Verification → Tiering SOP)
 
-1. **Initialize with Intent**:
+1. **Initialize with Auto Domain Detection & Intent**:
    ```bash
-   python "<SKILL_DIR>/scripts/ledger.py" init --topic "<DOMAIN> 高价值信息源" --mode source-hunt --intent "<projects_tools|research_papers|industry_news|product_experience|general>" --out-dir "<WORK_DIR>/runs"
+   python "<SKILL_DIR>/scripts/ledger.py" init --topic "<DOMAIN> 高价值信息源" --mode source-hunt --domain auto --intent "<projects_tools|research_papers|industry_news|product_experience|general>" --out-dir "<WORK_DIR>/runs"
    ```
-2. **Audit Registry & 7-Factor Matrix First**:
+2. **Stage 1a — Dynamic Meta-Discovery of Domain Authorities (Mandatory for Non-Preset Domains)**:
    ```bash
    python "<SKILL_DIR>/scripts/registry_cli.py" list --keyword "<DOMAIN>"
-   python "<SKILL_DIR>/scripts/registry_cli.py" matrix --intent "<INTENT>" --limit 20
+   python "<SKILL_DIR>/scripts/registry_cli.py" discover-plan --topic "<DOMAIN>" --en-topic "<EN_DOMAIN>" --run-dir "<RUN_DIR>"
    ```
-3. **Generate & Register Standardized 10-Step Breadth Matrix (`B1..B10`)**:
+   Execute the 4 meta-discovery queries (`D1..D4`), evaluate newly discovered domain
+   authorities on the 7 universal factors across the 4 universal archetypes
+   (`primary_authoritative`, `structured_data_artifacts`, `deep_editorial`,
+   `community_practitioner`), and register them via `ledger.py register-sources --run-dir "<RUN_DIR>"`.
+3. **Stage 1b — Generate & Register Standardized Breadth Matrix (`B1..B10`)**:
    ```bash
-   python "<SKILL_DIR>/scripts/registry_cli.py" breadth-plan --topic "<DOMAIN>" --en-topic "<EN_DOMAIN>" --intent "<INTENT>" --out "<RUN_DIR>/plan_input.json"
+   python "<SKILL_DIR>/scripts/registry_cli.py" breadth-plan --run-dir "<RUN_DIR>" --topic "<DOMAIN>" --en-topic "<EN_DOMAIN>" --intent "<INTENT>" --out "<RUN_DIR>/plan_input.json"
    python "<SKILL_DIR>/scripts/ledger.py" plan --run-dir "<RUN_DIR>" --file "<RUN_DIR>/plan_input.json"
    ```
-   Sweep all 4 archetypes (`official_academic`, `code_ecosystem`, `deep_editorial`,
-   `high_discussion_community`) across bilingual hubs (`GitHub`, `Hugging Face`,
-   `arXiv`, `OpenReview`, `Linux.do`, `V2EX`, `Zhihu`, `Xiaohongshu`, `HN`, `Reddit`,
-   plus RSS/RSSHub feeds).
+   Sweep all 4 universal archetypes across this domain's real authoritative
+   institutions, databases, trade publications, and practitioner communities (plus
+   RSS/RSSHub feeds).
 4. **Gate 1 — Pre-Fetch Breadth Check & Empirical Verification (Anti-Dead-Link Rule)**:
    - Ingest ≥ 25 candidate sources across ≥ 10 distinct root domains (`max_per_domain=2`).
    - Run `scorer.py score` then `gate_check.py --stage breadth` (must exit `0` before fetching).

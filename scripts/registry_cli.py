@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Self-Evolving Source Registry & OPML Interop CLI (RSSHub / Folo Compatible).
+"""Universal Dynamic Source Discovery, Domain Pack Matrix & OPML Registry CLI.
 
 CLI subcommands:
-  list         List curated sources filtered by category / lang / tier / keyword
-  nominate     Inspect a completed run to nominate high-scoring new sources & flag noisy domains
-  promote      Add a vetted source into resources/sources_registry.yaml (deduped by domain)
-  block        Add a content-farm / low-signal domain to resources/domain_tiers.yaml blacklist
-  export-opml  Export RSS/Atom feeds to standard OPML 2.0 (importable into Folo / Inoreader)
-  import-opml  Import RSS/Atom feeds from an OPML file (e.g. Folo / RSSHub export)
+  packs          List available optional hot-domain accelerator packs (resources/domain_packs/)
+  discover-plan  Stage 1a: generate domain-agnostic meta-queries to discover authoritative sources for ANY field
+  breadth-plan   Stage 1b: generate a Breadth-First 5-perspective x 4-archetype query matrix
+                 dynamically driven by <RUN_DIR>/discovered_sources.json + optional domain pack
+  matrix         Audit 7-factor intent-weighted platform scores (universal, pack, or run-specific)
+  list           List curated RSS/official sources in sources_registry.yaml
+  nominate       Inspect a completed run to nominate high-scoring new sources & flag noisy domains
+  promote        Add a vetted source into resources/sources_registry.yaml (deduped by domain)
+  block          Add a content-farm / low-signal domain to resources/domain_tiers.yaml blacklist
+  export-opml    Export RSS/Atom feeds to standard OPML 2.0 (importable into Folo / Inoreader)
+  import-opml    Import RSS/Atom feeds from an OPML file (e.g. Folo / RSSHub export)
 """
 from __future__ import annotations
 
@@ -19,16 +24,21 @@ from pathlib import Path
 from typing import Any
 
 from _common import (
+    ARCHETYPES,
     INTENTS,
     RESOURCES_DIR,
+    detect_domain_pack,
     ensure_utf8_stdio,
     extract_domain,
+    list_domain_packs,
+    load_effective_source_matrix,
     load_yaml,
     now_utc_iso,
+    read_json,
     read_jsonl,
     save_yaml,
 )
-from scorer import ARCHETYPES, compute_platform_index, resolve_factor_weights
+from scorer import compute_platform_index, resolve_factor_weights
 
 ensure_utf8_stdio()
 
@@ -41,6 +51,39 @@ def _load_registry(path: Path) -> dict[str, Any]:
     if "sources" not in data or data["sources"] is None:
         data["sources"] = []
     return data
+
+
+def _resolve_pack_and_dir(
+    *,
+    topic: str = "",
+    domain_arg: str = "auto",
+    run_dir_arg: str | None = None,
+) -> tuple[str, Path | None]:
+    run_dir = Path(run_dir_arg).expanduser().resolve() if run_dir_arg else None
+    if domain_arg and domain_arg != "auto":
+        return detect_domain_pack(topic, domain_arg), run_dir
+    if run_dir is not None:
+        man = read_json(run_dir / "run_manifest.json", {}) or {}
+        if man.get("domain_pack"):
+            return str(man["domain_pack"]), run_dir
+        if not topic and man.get("topic"):
+            topic = str(man["topic"])
+    return detect_domain_pack(topic, "auto"), run_dir
+
+
+def cmd_packs(args: argparse.Namespace) -> int:
+    packs = list_domain_packs()
+    out = [
+        {
+            "pack_id": pid,
+            "name": pdata.get("name", pid),
+            "description": pdata.get("description", ""),
+            "platforms_count": len(pdata.get("platforms") or {}),
+        }
+        for pid, pdata in packs.items()
+    ]
+    print(json.dumps({"universal_default": True, "optional_packs": out}, ensure_ascii=False, indent=2))
+    return 0
 
 
 def cmd_list(args: argparse.Namespace) -> int:
@@ -268,10 +311,11 @@ def cmd_import_opml(args: argparse.Namespace) -> int:
 
 
 def cmd_matrix(args: argparse.Namespace) -> int:
-    """Audit and rank configured platforms under the 7-factor intent-weighted model."""
-    matrix = load_yaml(RESOURCES_DIR / "source_matrix.yaml", {}) or {}
-    weights = resolve_factor_weights(matrix, args.intent)
-    platforms = matrix.get("platforms") or {}
+    """Audit 7-factor intent-weighted platform rankings (universal base + optional pack + run-discovered)."""
+    pack, run_dir = _resolve_pack_and_dir(domain_arg=args.domain, run_dir_arg=args.run_dir)
+    effective = load_effective_source_matrix(domain_pack=pack, run_dir=run_dir)
+    weights = resolve_factor_weights(effective, args.intent)
+    platforms = effective["platforms"]
 
     rows: list[dict[str, Any]] = []
     for dom, prof in platforms.items():
@@ -287,6 +331,7 @@ def cmd_matrix(args: argparse.Namespace) -> int:
         rows.append({
             "domain": dom,
             "name": prof.get("name", dom),
+            "origin": prof.get("origin", "universal_base"),
             "archetype": arch,
             "lang": lang,
             "access": prof.get("access", "site_search"),
@@ -300,6 +345,7 @@ def cmd_matrix(args: argparse.Namespace) -> int:
         rows = rows[: args.limit]
 
     print(json.dumps({
+        "domain_pack": effective["active_domain_pack"],
         "intent": args.intent,
         "weights": {k: round(v, 3) for k, v in weights.items()},
         "total_platforms": len(rows),
@@ -308,63 +354,154 @@ def cmd_matrix(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_discover_plan(args: argparse.Namespace) -> int:
+    """Stage 1a: Generate domain-agnostic meta-queries to discover authoritative sources for ANY field."""
+    pack, _ = _resolve_pack_and_dir(topic=f"{args.topic} {args.en_topic or ''}", domain_arg=args.domain, run_dir_arg=args.run_dir)
+    topic_zh = args.topic.strip()
+    topic_en = (args.en_topic or args.topic).strip()
+
+    discovery_queries = [
+        {
+            "step": "D1_primary_authoritative",
+            "archetype": "primary_authoritative",
+            "lang": "both",
+            "zh_query": f"{topic_zh} 权威机构 官方标准 行业协会 顶级期刊 官网 推荐",
+            "en_query": f"{topic_en} authoritative organizations official standards top journals guidelines",
+            "goal": "Find first-hand regulators, standards bodies, flagship associations, and peer-reviewed journals for this field.",
+        },
+        {
+            "step": "D2_structured_data_artifacts",
+            "archetype": "structured_data_artifacts",
+            "lang": "both",
+            "zh_query": f"{topic_zh} 公开数据库 行业数据 权威评测 排行榜 统计平台",
+            "en_query": f"{topic_en} public database benchmark registry dataset official statistics",
+            "goal": "Find empirical databases, benchmarks, registries, filings, or open artifact hubs in this domain.",
+        },
+        {
+            "step": "D3_deep_editorial",
+            "archetype": "deep_editorial",
+            "lang": "both",
+            "zh_query": f"{topic_zh} 权威垂直媒体 专业杂志 深度研报 优质公众号 博客推荐",
+            "en_query": f"{topic_en} best trade publications independent newsletters expert blogs research reports",
+            "goal": "Find respected vertical journalism, domain newsletters, and independent analyst blogs.",
+        },
+        {
+            "step": "D4_community_practitioner",
+            "archetype": "community_practitioner",
+            "lang": "both",
+            "zh_query": f"{topic_zh} 专业论坛 活跃社区 从业者交流 真实口碑 避坑网站 推荐",
+            "en_query": f"{topic_en} best practitioner forum subreddit active community candid reviews",
+            "goal": "Find where real practitioners and experienced users debate pitfalls and share hands-on experience.",
+        },
+    ]
+
+    payload = {
+        "stage": "stage_1a_dynamic_source_discovery",
+        "topic": topic_zh,
+        "en_topic": topic_en,
+        "detected_domain_pack": pack,
+        "mandatory_before_breadth_plan": (pack == "universal"),
+        "instructions": (
+            "Execute these meta-discovery queries via search_web, evaluate the discovered domain authorities "
+            "across the 7 universal factors (authority, comprehensiveness, discussion_volume, info_volume, "
+            "signal_to_noise, timeliness, verifiability), and register them with `ledger.py register-sources --run-dir <RUN_DIR>`."
+        ),
+        "discovery_queries": discovery_queries,
+    }
+    if args.out:
+        Path(args.out).write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps({"status": "ok", "detected_domain_pack": pack, "out": str(Path(args.out).resolve())}, ensure_ascii=False))
+    else:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _site_or_expr(domains: list[str], limit: int = 4) -> str:
+    picked = [f"site:{d}" for d in domains[:limit] if d]
+    if not picked:
+        return ""
+    return f"({' OR '.join(picked)})" if len(picked) > 1 else picked[0]
+
+
 def cmd_breadth_plan(args: argparse.Namespace) -> int:
-    """Generate a standardized Breadth-First 5-perspective x 4-archetype bilingual query matrix."""
-    matrix = load_yaml(RESOURCES_DIR / "source_matrix.yaml", {}) or {}
-    bundles = matrix.get("intent_bundles") or {}
+    """Stage 1b: Generate a standardized 5-perspective x 4-archetype bilingual query matrix dynamically."""
+    pack, run_dir = _resolve_pack_and_dir(
+        topic=f"{args.topic} {args.en_topic or ''}",
+        domain_arg=args.domain,
+        run_dir_arg=args.run_dir,
+    )
+    effective = load_effective_source_matrix(domain_pack=pack, run_dir=run_dir)
+    bundles = effective.get("intent_bundles") or {}
     intent = args.intent if args.intent in bundles else "general"
     bundle = bundles.get(intent, {})
-    weights = resolve_factor_weights(matrix, intent)
-    platforms = matrix.get("platforms") or {}
+    weights = resolve_factor_weights(effective, intent)
+    platforms = effective["platforms"]
+    discovered = effective["discovered_platforms"]
 
-    # Rank top platforms per archetype for transparent SOP target selection
-    top_by_arch: dict[str, list[str]] = {a: [] for a in ARCHETYPES}
-    scored_plats: list[tuple[float, str, str]] = []
-    for dom, prof in platforms.items():
-        if isinstance(prof, dict):
+    # Rank platforms per universal archetype & language; prioritize run-discovered sources first!
+    def _top_domains(archetype: str, lang_pref: str | None = None, limit: int = 4) -> list[str]:
+        scored_rows: list[tuple[int, float, str]] = []
+        for dom, prof in platforms.items():
+            if not isinstance(prof, dict):
+                continue
+            if prof.get("archetype") != archetype:
+                continue
+            plang = str(prof.get("lang") or "en").lower()
+            if lang_pref and plang not in {lang_pref, "both"}:
+                continue
             comp, _, _ = compute_platform_index(prof, weights, intent=intent)
-            arch = str(prof.get("archetype") or "deep_editorial")
-            scored_plats.append((comp, dom, arch))
-    scored_plats.sort(key=lambda x: (-x[0], x[1]))
-    for _, dom, arch in scored_plats:
-        if arch in top_by_arch and len(top_by_arch[arch]) < 5:
-            top_by_arch[arch].append(dom)
+            is_disc = 1 if dom in discovered else 0
+            scored_rows.append((is_disc, comp, dom))
+        scored_rows.sort(key=lambda x: (-x[0], -x[1], x[2]))
+        return [d for _, _, d in scored_rows[:limit]]
+
+    top_by_arch = {a: _top_domains(a, limit=5) for a in ARCHETYPES}
+    prim_en = _top_domains("primary_authoritative", "en", 3)
+    data_en = _top_domains("structured_data_artifacts", "en", 3)
+    edit_en = _top_domains("deep_editorial", "en", 3)
+    edit_zh = _top_domains("deep_editorial", "zh", 4)
+    comm_en = _top_domains("community_practitioner", "en", 3)
+    comm_zh = _top_domains("community_practitioner", "zh", 4)
 
     topic_zh = args.topic.strip()
     topic_en = (args.en_topic or args.topic).strip()
-    ch_a = ",".join(bundle.get("channel_a") or ["hackernews", "arxiv", "hf_papers", "github", "v2ex", "juejin", "rss"])
-    sites = bundle.get("channel_b_sites") or {}
+    ch_a_list = bundle.get("channel_a") or (["rss"] if pack == "universal" else ["hackernews", "arxiv", "hf_papers", "github", "v2ex", "juejin", "rss"])
+    ch_a = ",".join(ch_a_list)
+
+    def _prefixed(domains: list[str], body: str) -> str:
+        expr = _site_or_expr(domains, limit=4)
+        return f"{expr} {body}".strip() if expr else body
 
     queries = [
         {
-            "sop_step": "B1_primary_academic",
-            "archetype": "official_academic",
+            "sop_step": "B1_primary_en",
+            "archetype": "primary_authoritative",
             "perspective": "primary_official",
             "lang": "en",
             "channel": ch_a,
-            "target_platforms": top_by_arch["official_academic"],
-            "query": f"{topic_en} official documentation paper technical report",
-            "rationale": "Sweep first-hand academic preprints, peer-reviewed papers, and official lab releases.",
+            "target_platforms": prim_en,
+            "query": _prefixed(prim_en, f"{topic_en} official guidelines report standards research"),
+            "rationale": "Sweep first-hand authoritative institutions, standards, papers, and official releases.",
         },
         {
-            "sop_step": "B2_code_ecosystem",
-            "archetype": "code_ecosystem",
+            "sop_step": "B2_artifacts_en",
+            "archetype": "structured_data_artifacts",
             "perspective": "primary_official",
             "lang": "en",
-            "channel": "github,hf_papers,web",
-            "target_platforms": top_by_arch["code_ecosystem"],
-            "query": f"(site:github.com OR site:huggingface.co) {topic_en} open source benchmark release",
-            "rationale": "Sweep authoritative open-source repositories, weights, datasets, and changelogs.",
+            "channel": ch_a if pack != "universal" else "web",
+            "target_platforms": data_en,
+            "query": _prefixed(data_en, f"{topic_en} dataset benchmark specifications open data"),
+            "rationale": "Sweep domain-authoritative structured datasets, benchmarks, registries, or open artifacts.",
         },
         {
             "sop_step": "B3_primary_zh",
-            "archetype": "official_academic",
+            "archetype": "primary_authoritative",
             "perspective": "primary_official",
             "lang": "zh",
-            "channel": "web,github",
-            "target_platforms": ["github.com", "huggingface.co"],
-            "query": f"{topic_zh} 官方文档 论文 开源项目 技术报告",
-            "rationale": "Capture Chinese primary releases, open-source ecosystems, and official announcements.",
+            "channel": "web",
+            "target_platforms": _top_domains("primary_authoritative", "zh", 3),
+            "query": _prefixed(_top_domains("primary_authoritative", "zh", 3), f"{topic_zh} 官方标准 白皮书 报告 权威发布"),
+            "rationale": "Capture Chinese primary official announcements, policies, standards, and research releases.",
         },
         {
             "sop_step": "B4_editorial_en",
@@ -372,9 +509,9 @@ def cmd_breadth_plan(args: argparse.Namespace) -> int:
             "perspective": "domain_analysis",
             "lang": "en",
             "channel": "rss,web",
-            "target_platforms": top_by_arch["deep_editorial"],
-            "query": f"{topic_en} deep dive architecture analysis trade-offs",
-            "rationale": "Sweep curated engineering newsletters, independent blogs, and authoritative tech press.",
+            "target_platforms": edit_en,
+            "query": _prefixed(edit_en, f"{topic_en} deep dive analysis trade-offs comparison"),
+            "rationale": "Sweep authoritative vertical publications, independent blogs, and investigative reporting.",
         },
         {
             "sop_step": "B5_editorial_zh",
@@ -382,95 +519,118 @@ def cmd_breadth_plan(args: argparse.Namespace) -> int:
             "perspective": "domain_analysis",
             "lang": "zh",
             "channel": "web,rss",
-            "target_platforms": ["zhihu.com", "infoq.cn", "mp.weixin.qq.com", "caixin.com", "jiqizhixin.com"],
-            "query": f"(site:zhihu.com OR site:infoq.cn OR site:mp.weixin.qq.com OR site:jiqizhixin.com) {topic_zh} 深度分析 架构 对比",
-            "rationale": "Sweep Chinese long-form analytical writing and vertical tech media.",
+            "target_platforms": edit_zh,
+            "query": _prefixed(edit_zh, f"{topic_zh} 深度分析 行业研报 对比 拆解"),
+            "rationale": "Sweep Chinese authoritative vertical media and long-form expert analyses.",
         },
         {
             "sop_step": "B6_community_en",
-            "archetype": "high_discussion_community",
+            "archetype": "community_practitioner",
             "perspective": "community_feedback",
             "lang": "en",
-            "channel": "hackernews,web",
-            "target_platforms": ["news.ycombinator.com", "reddit.com", "lobste.rs"],
-            "query": f"({' OR '.join(sites.get('en') or ['site:news.ycombinator.com', 'site:reddit.com'])}) {topic_en}",
-            "rationale": "Sweep high-discussion global engineering communities for unfiltered practitioner feedback.",
+            "channel": "hackernews,web" if pack != "universal" else "web",
+            "target_platforms": comm_en,
+            "query": _prefixed(comm_en, f"{topic_en} experience review recommendation"),
+            "rationale": "Sweep high-discussion global practitioner forums and real user communities.",
         },
         {
             "sop_step": "B7_community_zh",
-            "archetype": "high_discussion_community",
+            "archetype": "community_practitioner",
             "perspective": "community_feedback",
             "lang": "zh",
-            "channel": "v2ex,juejin,web",
-            "target_platforms": ["linux.do", "v2ex.com", "zhihu.com", "xiaohongshu.com", "bilibili.com"],
-            "query": f"(site:linux.do OR site:v2ex.com OR site:zhihu.com OR site:xiaohongshu.com) {topic_zh} 体验 推荐 实测",
-            "rationale": "Sweep high-volume Chinese hubs (Linux.do, V2EX, Zhihu, Xiaohongshu) for real-world experience.",
+            "channel": "v2ex,juejin,web" if pack != "universal" else "web",
+            "target_platforms": comm_zh,
+            "query": _prefixed(comm_zh, f"{topic_zh} 真实体验 实测 推荐 口碑"),
+            "rationale": "Sweep high-volume Chinese domain communities and cross-domain practitioner hubs.",
         },
         {
             "sop_step": "B8_benchmarks",
-            "archetype": "code_ecosystem",
+            "archetype": "structured_data_artifacts",
             "perspective": "data_benchmarks",
             "lang": "en",
-            "channel": "web,arxiv,github",
-            "target_platforms": ["arxiv.org", "paperswithcode.com", "github.com"],
-            "query": f"{topic_en} benchmark evaluation latency cost comparison",
-            "rationale": "Collect quantitative comparisons, reproducible evaluations, and cost/latency tables.",
+            "channel": "web",
+            "target_platforms": data_en,
+            "query": f"{topic_en} quantitative data benchmark cost comparison evaluation",
+            "rationale": "Collect empirical metrics, quantitative comparisons, and verifiable numbers.",
         },
         {
             "sop_step": "B9_counter_en",
-            "archetype": "high_discussion_community",
+            "archetype": "community_practitioner",
             "perspective": "counterevidence",
             "lang": "en",
-            "channel": "web,hackernews",
-            "target_platforms": ["news.ycombinator.com", "reddit.com", "github.com"],
-            "query": f"{topic_en} limitations failures pitfalls criticism problems",
-            "rationale": "Actively search failure cases and critical perspectives to counter confirmation bias.",
+            "channel": "web",
+            "target_platforms": comm_en,
+            "query": _prefixed(comm_en, f"{topic_en} limitations failures pitfalls criticism risks"),
+            "rationale": "Actively search failure cases, controversies, and critical perspectives.",
         },
         {
             "sop_step": "B10_counter_zh",
-            "archetype": "high_discussion_community",
+            "archetype": "community_practitioner",
             "perspective": "counterevidence",
             "lang": "zh",
             "channel": "web",
-            "target_platforms": ["linux.do", "v2ex.com", "zhihu.com", "xiaohongshu.com"],
-            "query": f"(site:linux.do OR site:v2ex.com OR site:zhihu.com OR site:xiaohongshu.com) {topic_zh} 缺点 避坑 踩坑 争议",
-            "rationale": "Capture candid Chinese community pitfalls, regressions, and criticisms.",
+            "target_platforms": comm_zh,
+            "query": _prefixed(comm_zh, f"{topic_zh} 缺点 避坑 踩坑 争议 风险"),
+            "rationale": "Capture candid Chinese practitioner pitfalls, hidden costs, and criticisms.",
         },
     ]
 
     payload = {
+        "domain_pack": effective["active_domain_pack"],
+        "discovered_sources_used": sorted(discovered.keys()),
         "intent": intent,
         "factor_weights": {k: round(v, 3) for k, v in weights.items()},
         "top_platforms_by_archetype": top_by_arch,
-        "recommended_channel_a": bundle.get("channel_a") or [],
-        "recommended_channel_b_sites": sites,
+        "recommended_channel_a": ch_a_list,
         "queries": queries,
     }
     if args.out:
         Path(args.out).write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(json.dumps({"status": "ok", "intent": intent, "query_count": len(queries), "out": str(Path(args.out).resolve())}, ensure_ascii=False))
+        print(json.dumps({
+            "status": "ok",
+            "domain_pack": effective["active_domain_pack"],
+            "discovered_sources_used": len(discovered),
+            "intent": intent,
+            "query_count": len(queries),
+            "out": str(Path(args.out).resolve()),
+        }, ensure_ascii=False))
     else:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="registry_cli.py", description="Self-evolving source registry, breadth planner & OPML manager")
+    p = argparse.ArgumentParser(prog="registry_cli.py", description="Universal dynamic source discovery, breadth planner & OPML registry CLI")
     p.add_argument("--registry", default=str(DEFAULT_REGISTRY))
     p.add_argument("--domain-tiers", default=str(DEFAULT_TIERS))
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    pm = sub.add_parser("matrix", help="Inspect 7-factor intent-weighted platform rankings from source_matrix.yaml")
+    ppk = sub.add_parser("packs", help="List available optional hot-domain accelerator packs")
+    ppk.set_defaults(func=cmd_packs)
+
+    pdp = sub.add_parser("discover-plan", help="Stage 1a: Generate domain-agnostic meta-queries to discover authoritative sources for ANY field")
+    pdp.add_argument("--topic", required=True, help="Topic in Chinese or primary language")
+    pdp.add_argument("--en-topic", help="Optional English topic keywords")
+    pdp.add_argument("--domain", default="auto", help="auto, universal, or domain pack id")
+    pdp.add_argument("--run-dir", help="Optional run directory to read manifest domain_pack")
+    pdp.add_argument("--out", help="Write discovery plan JSON to file")
+    pdp.set_defaults(func=cmd_discover_plan)
+
+    pm = sub.add_parser("matrix", help="Inspect 7-factor intent-weighted platform rankings")
     pm.add_argument("--intent", default="general", choices=INTENTS)
+    pm.add_argument("--domain", default="universal", help="universal, tech_ai_coding, or auto (when --run-dir set)")
+    pm.add_argument("--run-dir", help="Optional run directory to merge run-discovered sources")
     pm.add_argument("--archetype", choices=ARCHETYPES)
     pm.add_argument("--lang", choices=["zh", "en", "both"])
     pm.add_argument("--limit", type=int)
     pm.set_defaults(func=cmd_matrix)
 
-    pbp = sub.add_parser("breadth-plan", help="Generate a Breadth-First bilingual query matrix (incl. Linux.do, V2EX, Zhihu, Xiaohongshu, GitHub, HN)")
+    pbp = sub.add_parser("breadth-plan", help="Stage 1b: Generate a dynamic Breadth-First bilingual query matrix")
     pbp.add_argument("--topic", required=True, help="Topic in Chinese or primary language")
     pbp.add_argument("--en-topic", help="Optional English topic keywords for bilingual sweep")
     pbp.add_argument("--intent", default="general", choices=INTENTS)
+    pbp.add_argument("--domain", default="auto", help="auto (default), universal, or installed pack id")
+    pbp.add_argument("--run-dir", help="Run directory containing discovered_sources.json and run_manifest.json")
     pbp.add_argument("--out", help="Write query matrix JSON directly to file (consumable by ledger.py plan)")
     pbp.set_defaults(func=cmd_breadth_plan)
 
@@ -489,7 +649,7 @@ def build_parser() -> argparse.ArgumentParser:
     pp.add_argument("--name", required=True)
     pp.add_argument("--url", required=True)
     pp.add_argument("--feed-url", default="")
-    pp.add_argument("--category", default="tech")
+    pp.add_argument("--category", default="general")
     pp.add_argument("--lang", default="en")
     pp.add_argument("--tier", default="A", choices=["S", "A", "B", "C"])
     pp.add_argument("--tags", default="")

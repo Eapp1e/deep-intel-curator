@@ -22,14 +22,15 @@ from pathlib import Path
 from typing import Any
 
 from _common import (
+    ARCHETYPES,
     PERSPECTIVES,
-    RESOURCES_DIR,
+    detect_domain_pack,
     ensure_utf8_stdio,
-    load_yaml,
+    load_effective_source_matrix,
     read_json,
     read_jsonl,
 )
-from scorer import ARCHETYPES, infer_source_archetype
+from scorer import infer_source_archetype
 
 ensure_utf8_stdio()
 
@@ -44,10 +45,10 @@ PERSPECTIVE_LABELS = {
 }
 
 ARCHETYPE_LABELS = {
-    "official_academic": "官方 / 学术",
-    "code_ecosystem": "开源生态",
+    "primary_authoritative": "一手权威",
+    "structured_data_artifacts": "数据 / 制品",
     "deep_editorial": "深度专栏",
-    "high_discussion_community": "讨论社区",
+    "community_practitioner": "讨论社区",
 }
 
 ROLE_LABELS = {
@@ -388,12 +389,9 @@ def render_visual_report(
     dropped = read_jsonl(run_dir / "dropped_items.jsonl")
     cards = read_jsonl(run_dir / "evidence_cards.jsonl")
 
-    matrix = load_yaml(RESOURCES_DIR / "source_matrix.yaml", {}) or {}
-    platforms = {
-        str(k).strip().lower(): v
-        for k, v in (matrix.get("platforms") or {}).items()
-        if isinstance(v, dict)
-    }
+    pack = manifest.get("domain_pack") or detect_domain_pack(manifest.get("topic", ""), "auto")
+    effective = load_effective_source_matrix(domain_pack=pack, run_dir=run_dir)
+    platforms = effective["platforms"]
 
     md_path = report_path or (run_dir / "report.md")
     md_text = md_path.read_text(encoding="utf-8") if md_path.exists() else ""
@@ -1096,10 +1094,10 @@ def render_visual_report(
       </div>
       <select id="arch-filter" class="ctrl" onchange="applyFilters()" aria-label="信源类型">
         <option value="ALL">全部生态</option>
-        <option value="official_academic">官方 / 学术</option>
-        <option value="code_ecosystem">开源生态</option>
+        <option value="primary_authoritative">一手权威</option>
+        <option value="structured_data_artifacts">数据 / 制品</option>
         <option value="deep_editorial">深度专栏</option>
-        <option value="high_discussion_community">讨论社区</option>
+        <option value="community_practitioner">讨论社区</option>
       </select>
       <select id="sort-by" class="ctrl" onchange="sortCards()" aria-label="排序方式">
         <option value="total">按总分</option>

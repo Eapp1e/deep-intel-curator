@@ -51,6 +51,36 @@ def ensure_utf8_stdio() -> None:
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 RESOURCES_DIR = SKILL_ROOT / "resources"
+DOMAIN_PACKS_DIR = RESOURCES_DIR / "domain_packs"
+
+# Universal 4 source archetypes applicable to ANY knowledge domain
+ARCHETYPES = [
+    "primary_authoritative",
+    "structured_data_artifacts",
+    "deep_editorial",
+    "community_practitioner",
+]
+
+ARCHETYPE_ALIASES: dict[str, str] = {
+    "official_academic": "primary_authoritative",
+    "code_ecosystem": "structured_data_artifacts",
+    "high_discussion_community": "community_practitioner",
+}
+
+DOMAIN_PACK_ALIASES: dict[str, str] = {
+    "tech": "tech_ai_coding",
+    "ai": "tech_ai_coding",
+    "coding": "tech_ai_coding",
+    "programming": "tech_ai_coding",
+    "academic": "tech_ai_coding",
+    "cs": "tech_ai_coding",
+}
+
+
+def normalize_archetype(val: str | None) -> str:
+    raw = str(val or "").strip().lower()
+    mapped = ARCHETYPE_ALIASES.get(raw, raw)
+    return mapped if mapped in ARCHETYPES else "deep_editorial"
 
 
 # ---------------------------------------------------------------------------
@@ -241,6 +271,120 @@ def save_yaml(path: Path, data: Any) -> None:
         path.write_text(dumped, encoding="utf-8")
     else:  # pragma: no cover
         write_json(path, data)
+
+
+# ---------------------------------------------------------------------------
+# Universal Domain Pack Detection & Dynamic Source Matrix Loader
+# ---------------------------------------------------------------------------
+
+def list_domain_packs(packs_dir: Path = DOMAIN_PACKS_DIR) -> dict[str, dict[str, Any]]:
+    packs: dict[str, dict[str, Any]] = {}
+    if not packs_dir.exists():
+        return packs
+    for yf in sorted(packs_dir.glob("*.yaml")):
+        data = load_yaml(yf, {}) or {}
+        if isinstance(data, dict):
+            pid = str(data.get("pack_id") or yf.stem).strip().lower()
+            packs[pid] = data
+    return packs
+
+
+def detect_domain_pack(topic: str, requested: str = "auto", packs_dir: Path = DOMAIN_PACKS_DIR) -> str:
+    """Resolve active domain pack ('universal' for general fields, or an optional accelerator pack)."""
+    req = str(requested or "auto").strip().lower()
+    if req == "universal":
+        return "universal"
+    packs = list_domain_packs(packs_dir)
+    aliased = DOMAIN_PACK_ALIASES.get(req, req)
+    if aliased != "auto" and aliased in packs:
+        return aliased
+
+    text = str(topic or "").strip()
+    if not text:
+        return "universal"
+    lowered = text.lower()
+    best_pack = "universal"
+    best_hits = 0
+    for pid, pdata in packs.items():
+        kw = pdata.get("match_keywords") or {}
+        hits = 0
+        for en_kw in kw.get("en") or []:
+            tok = str(en_kw).strip().lower()
+            if tok and re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", lowered):
+                hits += 1
+        for zh_kw in kw.get("zh") or []:
+            tok = str(zh_kw).strip()
+            if tok and tok in text:
+                hits += 1
+        if hits > best_hits:
+            best_hits = hits
+            best_pack = pid
+    return best_pack if best_hits >= 1 else "universal"
+
+
+def load_effective_source_matrix(
+    *,
+    domain_pack: str = "universal",
+    run_dir: Path | None = None,
+    matrix_path: Path = RESOURCES_DIR / "source_matrix.yaml",
+    packs_dir: Path = DOMAIN_PACKS_DIR,
+) -> dict[str, Any]:
+    """Merge universal base matrix + optional domain pack + run-local discovered_sources.json (highest priority)."""
+    base = load_yaml(matrix_path, {}) or {}
+    platforms: dict[str, dict[str, Any]] = {}
+    for dom, prof in (base.get("platforms") or {}).items():
+        if isinstance(prof, dict):
+            p = dict(prof)
+            p["archetype"] = normalize_archetype(p.get("archetype"))
+            p.setdefault("origin", "universal_base")
+            platforms[str(dom).strip().lower()] = p
+
+    intent_bundles: dict[str, Any] = {
+        k: dict(v) for k, v in (base.get("intent_bundles") or {}).items() if isinstance(v, dict)
+    }
+
+    resolved_pack = DOMAIN_PACK_ALIASES.get(str(domain_pack or "universal").lower(), str(domain_pack or "universal").lower())
+    active_pack = "universal"
+    if resolved_pack != "universal":
+        packs = list_domain_packs(packs_dir)
+        pdata = packs.get(resolved_pack)
+        if isinstance(pdata, dict):
+            active_pack = resolved_pack
+            for dom, prof in (pdata.get("platforms") or {}).items():
+                if isinstance(prof, dict):
+                    p = dict(prof)
+                    p["archetype"] = normalize_archetype(p.get("archetype"))
+                    p.setdefault("origin", f"pack:{resolved_pack}")
+                    platforms[str(dom).strip().lower()] = p
+            for ik, iv in (pdata.get("intent_bundles") or {}).items():
+                if isinstance(iv, dict):
+                    intent_bundles[ik] = dict(iv)
+
+    discovered_platforms: dict[str, dict[str, Any]] = {}
+    if run_dir is not None:
+        disc_path = Path(run_dir) / "discovered_sources.json"
+        disc_data = read_json(disc_path, {}) or {}
+        for row in disc_data.get("sources") or []:
+            if not isinstance(row, dict):
+                continue
+            dom = str(row.get("domain") or "").strip().lower()
+            if not dom:
+                continue
+            p = dict(row)
+            p["archetype"] = normalize_archetype(p.get("archetype"))
+            p["origin"] = "run_discovered"
+            platforms[dom] = p
+            discovered_platforms[dom] = p
+
+    return {
+        "active_domain_pack": active_pack,
+        "factor_weights": base.get("factor_weights") or {},
+        "intent_factor_weights": base.get("intent_factor_weights") or {},
+        "archetypes": base.get("archetypes") or {},
+        "platforms": platforms,
+        "discovered_platforms": discovered_platforms,
+        "intent_bundles": intent_bundles,
+    }
 
 
 # ---------------------------------------------------------------------------

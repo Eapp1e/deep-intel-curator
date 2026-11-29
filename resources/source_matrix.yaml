@@ -1,11 +1,12 @@
-version: "2.0"
+version: "3.0"
 description: >-
-  Calibrated 7-factor information source intelligence matrix. Evaluates 36 major
-  bilingual platforms (1-10) across authority, comprehensiveness, discussion_volume,
-  info_volume, signal_to_noise, timeliness, and verifiability, with intent-aware
-  dynamic weighting and standardized "Breadth-First, Then Depth" SOP routing.
+  Universal, domain-agnostic 7-factor information source evaluation framework.
+  Avoids hardcoding niche vertical platforms into the core; instead pairs a lean
+  set of cross-domain general hubs with dynamic per-run source discovery
+  (<RUN_DIR>/discovered_sources.json) and optional hot-domain accelerator packs
+  under resources/domain_packs/.
 
-# Default 7-factor weights (sum = 1.0) used by scripts/scorer.py -> Authority/Source score (0-20)
+# Universal 7-factor weights (sum = 1.0) -> Authority/Source score (0-20)
 factor_weights:
   authority: 0.22
   comprehensiveness: 0.16
@@ -15,7 +16,7 @@ factor_weights:
   timeliness: 0.10
   verifiability: 0.12
 
-# Intent-aware dynamic factor weights (sum = 1.0 per intent)
+# Universal intent-aware dynamic factor weights (sum = 1.0 per intent)
 intent_factor_weights:
   general:
     authority: 0.22
@@ -58,437 +59,15 @@ intent_factor_weights:
     timeliness: 0.12
     verifiability: 0.08
 
-# Four core source archetypes enforced for standardized Breadth-First diversity
+# Four universal source archetypes applicable to ANY field (finance, medicine, law, consumer, tech, humanities, etc.)
 archetypes:
-  official_academic: "First-hand labs, peer-reviewed papers, official docs, standards, filings"
-  code_ecosystem: "Open-source repositories, models, datasets, benchmarks, releases"
-  deep_editorial: "Independent engineering blogs, curated newsletters, authoritative journalism"
-  high_discussion_community: "High-volume practitioner hubs, candid reviews, real-world debates & pitfalls"
+  primary_authoritative: "First-hand official bodies, regulators, peer-reviewed journals, standards, laws, whitepapers, lab releases"
+  structured_data_artifacts: "Public databases, statistical yearbooks, filings, benchmarks, clinical registries, open repositories, spec sheets"
+  deep_editorial: "Authoritative vertical press, investigative journalism, domain expert columns, independent long-form research"
+  community_practitioner: "High-discussion practitioner forums, candid user reviews, real-world workflows, debates, and pitfall reports"
 
-# Calibrated 7-factor platform profiles (1-10 each)
+# Lean cross-domain general platforms (truly multi-field hubs; domain specialists are discovered dynamically or via domain_packs/)
 platforms:
-  # --- Code & Open-Source Ecosystem ---
-  github.com:
-    name: "GitHub"
-    archetype: "code_ecosystem"
-    lang: "both"
-    access: "api_keyless"
-    authority: 9.2
-    comprehensiveness: 9.6
-    discussion_volume: 9.0
-    info_volume: 10.0
-    signal_to_noise: 7.8
-    timeliness: 9.2
-    verifiability: 9.8
-    best_for: ["projects_tools", "research_papers", "industry_news"]
-    notes: "Primary hub for open-source code, release changelogs, benchmarks, and issue-level failure reports."
-
-  huggingface.co:
-    name: "Hugging Face (Models & Daily Papers)"
-    archetype: "code_ecosystem"
-    lang: "en"
-    access: "api_keyless"
-    authority: 9.4
-    comprehensiveness: 9.2
-    discussion_volume: 8.2
-    info_volume: 9.5
-    signal_to_noise: 8.8
-    timeliness: 9.5
-    verifiability: 9.6
-    best_for: ["research_papers", "projects_tools", "industry_news"]
-    notes: "Open-weights hub, model cards, datasets, and community-upvoted Daily Papers."
-
-  paperswithcode.com:
-    name: "Papers With Code"
-    archetype: "code_ecosystem"
-    lang: "en"
-    access: "site_search"
-    authority: 9.0
-    comprehensiveness: 8.8
-    discussion_volume: 6.0
-    info_volume: 8.5
-    signal_to_noise: 9.0
-    timeliness: 7.8
-    verifiability: 9.6
-    best_for: ["research_papers", "projects_tools"]
-
-  producthunt.com:
-    name: "Product Hunt"
-    archetype: "code_ecosystem"
-    lang: "en"
-    access: "site_search"
-    authority: 6.8
-    comprehensiveness: 7.8
-    discussion_volume: 8.2
-    info_volume: 9.0
-    signal_to_noise: 6.2
-    timeliness: 9.2
-    verifiability: 6.5
-    best_for: ["projects_tools", "product_experience", "industry_news"]
-
-  # --- Official & Academic Primary Sources ---
-  arxiv.org:
-    name: "arXiv"
-    archetype: "official_academic"
-    lang: "en"
-    access: "api_keyless"
-    authority: 9.5
-    comprehensiveness: 9.6
-    discussion_volume: 4.5
-    info_volume: 10.0
-    signal_to_noise: 8.4
-    timeliness: 9.4
-    verifiability: 9.6
-    best_for: ["research_papers"]
-    notes: "Primary preprint archive for frontier AI, ML, and systems research."
-
-  openreview.net:
-    name: "OpenReview"
-    archetype: "official_academic"
-    lang: "en"
-    access: "site_search"
-    authority: 9.6
-    comprehensiveness: 8.6
-    discussion_volume: 8.4
-    info_volume: 8.0
-    signal_to_noise: 9.2
-    timeliness: 7.8
-    verifiability: 9.8
-    best_for: ["research_papers"]
-    notes: "ICLR/NeurIPS/ICML papers with transparent peer reviews, scores, and author rebuttals."
-
-  semanticscholar.org:
-    name: "Semantic Scholar"
-    archetype: "official_academic"
-    lang: "en"
-    access: "site_search"
-    authority: 9.2
-    comprehensiveness: 9.4
-    discussion_volume: 4.0
-    info_volume: 9.8
-    signal_to_noise: 8.8
-    timeliness: 8.0
-    verifiability: 9.5
-    best_for: ["research_papers"]
-
-  openai.com:
-    name: "OpenAI Official"
-    archetype: "official_academic"
-    lang: "en"
-    access: "rss"
-    authority: 9.5
-    comprehensiveness: 8.0
-    discussion_volume: 5.5
-    info_volume: 7.5
-    signal_to_noise: 8.8
-    timeliness: 9.0
-    verifiability: 8.8
-    best_for: ["industry_news", "research_papers"]
-
-  deepmind.google:
-    name: "Google DeepMind"
-    archetype: "official_academic"
-    lang: "en"
-    access: "rss"
-    authority: 9.6
-    comprehensiveness: 8.5
-    discussion_volume: 5.5
-    info_volume: 7.5
-    signal_to_noise: 9.4
-    timeliness: 8.6
-    verifiability: 9.4
-    best_for: ["research_papers", "industry_news"]
-
-  anthropic.com:
-    name: "Anthropic"
-    archetype: "official_academic"
-    lang: "en"
-    access: "site_search"
-    authority: 9.5
-    comprehensiveness: 8.2
-    discussion_volume: 5.8
-    info_volume: 7.2
-    signal_to_noise: 9.4
-    timeliness: 8.6
-    verifiability: 9.2
-    best_for: ["research_papers", "industry_news", "projects_tools"]
-
-  ai.meta.com:
-    name: "Meta AI Research"
-    archetype: "official_academic"
-    lang: "en"
-    access: "site_search"
-    authority: 9.3
-    comprehensiveness: 8.2
-    discussion_volume: 5.5
-    info_volume: 7.4
-    signal_to_noise: 9.0
-    timeliness: 8.4
-    verifiability: 9.2
-    best_for: ["research_papers", "projects_tools"]
-
-  # --- High-Discussion Communities (Chinese + Global) ---
-  linux.do:
-    name: "LINUX DO"
-    archetype: "high_discussion_community"
-    lang: "zh"
-    access: "site_search"
-    authority: 7.6
-    comprehensiveness: 8.8
-    discussion_volume: 9.6
-    info_volume: 9.5
-    signal_to_noise: 8.0
-    timeliness: 9.6
-    verifiability: 7.8
-    best_for: ["projects_tools", "industry_news", "product_experience"]
-    notes: "Ultra-active Chinese AI/dev hub for frontline tool discovery, API/model benchmarks, workflows, and open-source discussion."
-
-  v2ex.com:
-    name: "V2EX"
-    archetype: "high_discussion_community"
-    lang: "zh"
-    access: "api_keyless"
-    authority: 7.6
-    comprehensiveness: 8.2
-    discussion_volume: 9.0
-    info_volume: 8.6
-    signal_to_noise: 7.6
-    timeliness: 8.8
-    verifiability: 7.5
-    best_for: ["projects_tools", "industry_news", "product_experience"]
-    notes: "Core Chinese developer community for candid tooling reviews, architecture debates, and pitfall reports."
-
-  zhihu.com:
-    name: "知乎 (Zhihu)"
-    archetype: "high_discussion_community"
-    lang: "zh"
-    access: "site_search"
-    authority: 7.5
-    comprehensiveness: 9.2
-    discussion_volume: 9.5
-    info_volume: 9.6
-    signal_to_noise: 6.6
-    timeliness: 8.4
-    verifiability: 7.0
-    best_for: ["research_papers", "industry_news", "product_experience", "projects_tools"]
-    notes: "Major Chinese long-form Q&A hub; strong for first-author paper breakdowns and practitioner debates (screen marketing answers in Stage 3b)."
-
-  xiaohongshu.com:
-    name: "小红书 (Xiaohongshu)"
-    archetype: "high_discussion_community"
-    lang: "zh"
-    access: "site_search"
-    authority: 6.2
-    comprehensiveness: 8.2
-    discussion_volume: 9.6
-    info_volume: 10.0
-    signal_to_noise: 5.8
-    timeliness: 9.5
-    verifiability: 5.6
-    best_for: ["product_experience", "industry_news", "projects_tools"]
-    notes: "Fastest Chinese frontline user-experience pulse for hands-on workflows, UI reviews, and pitfalls (strictly filter promo posts in Stage 3b)."
-
-  juejin.cn:
-    name: "稀土掘金 (Juejin)"
-    archetype: "high_discussion_community"
-    lang: "zh"
-    access: "api_keyless"
-    authority: 7.0
-    comprehensiveness: 8.0
-    discussion_volume: 7.8
-    info_volume: 8.8
-    signal_to_noise: 6.9
-    timeliness: 8.0
-    verifiability: 7.2
-    best_for: ["projects_tools", "industry_news"]
-
-  bilibili.com:
-    name: "哔哩哔哩 (Bilibili)"
-    archetype: "high_discussion_community"
-    lang: "zh"
-    access: "site_search"
-    authority: 7.0
-    comprehensiveness: 8.4
-    discussion_volume: 9.2
-    info_volume: 9.4
-    signal_to_noise: 6.8
-    timeliness: 8.6
-    verifiability: 7.2
-    best_for: ["product_experience", "projects_tools", "research_papers"]
-    notes: "Rich Chinese video teardowns, live coding demos, and paper walkthroughs."
-
-  news.ycombinator.com:
-    name: "Hacker News"
-    archetype: "high_discussion_community"
-    lang: "en"
-    access: "api_keyless"
-    authority: 8.6
-    comprehensiveness: 8.6
-    discussion_volume: 9.5
-    info_volume: 9.0
-    signal_to_noise: 8.6
-    timeliness: 9.4
-    verifiability: 8.4
-    best_for: ["projects_tools", "industry_news", "research_papers", "product_experience"]
-    notes: "Global gold standard for skeptical engineering critique, Show HN launches, and counterevidence."
-
-  reddit.com:
-    name: "Reddit (r/LocalLLaMA, r/MachineLearning, r/programming)"
-    archetype: "high_discussion_community"
-    lang: "en"
-    access: "site_search"
-    authority: 7.5
-    comprehensiveness: 9.2
-    discussion_volume: 9.6
-    info_volume: 9.6
-    signal_to_noise: 7.0
-    timeliness: 9.4
-    verifiability: 7.4
-    best_for: ["projects_tools", "product_experience", "industry_news", "research_papers"]
-    notes: "Massive grassroots local-model benchmarks, community stress-tests, and unfiltered bug reports."
-
-  lobste.rs:
-    name: "Lobsters"
-    archetype: "high_discussion_community"
-    lang: "en"
-    access: "rss"
-    authority: 8.6
-    comprehensiveness: 7.5
-    discussion_volume: 7.4
-    info_volume: 7.0
-    signal_to_noise: 9.2
-    timeliness: 8.4
-    verifiability: 8.6
-    best_for: ["projects_tools"]
-
-  stackoverflow.com:
-    name: "Stack Overflow"
-    archetype: "high_discussion_community"
-    lang: "en"
-    access: "site_search"
-    authority: 8.4
-    comprehensiveness: 9.0
-    discussion_volume: 8.0
-    info_volume: 9.4
-    signal_to_noise: 8.4
-    timeliness: 6.0
-    verifiability: 9.0
-    best_for: ["projects_tools"]
-
-  x.com:
-    name: "X (Twitter)"
-    archetype: "high_discussion_community"
-    lang: "both"
-    access: "site_search"
-    authority: 6.8
-    comprehensiveness: 8.0
-    discussion_volume: 9.8
-    info_volume: 10.0
-    signal_to_noise: 5.5
-    timeliness: 10.0
-    verifiability: 6.2
-    best_for: ["industry_news", "research_papers", "product_experience"]
-    notes: "Real-time researcher announcements and breaking news; always trace linked primary artifacts."
-
-  # --- Deep Editorial, Newsletters & Authoritative Media ---
-  mp.weixin.qq.com:
-    name: "微信公众号 (WeChat Official Accounts)"
-    archetype: "deep_editorial"
-    lang: "zh"
-    access: "site_search"
-    authority: 7.4
-    comprehensiveness: 8.6
-    discussion_volume: 7.2
-    info_volume: 9.6
-    signal_to_noise: 6.6
-    timeliness: 8.8
-    verifiability: 6.8
-    best_for: ["industry_news", "research_papers", "product_experience"]
-
-  simonwillison.net:
-    name: "Simon Willison's Weblog"
-    archetype: "deep_editorial"
-    lang: "en"
-    access: "rss"
-    authority: 9.0
-    comprehensiveness: 8.6
-    discussion_volume: 6.8
-    info_volume: 8.6
-    signal_to_noise: 9.5
-    timeliness: 9.0
-    verifiability: 9.4
-    best_for: ["projects_tools", "industry_news"]
-
-  interconnects.ai:
-    name: "Interconnects AI"
-    archetype: "deep_editorial"
-    lang: "en"
-    access: "rss"
-    authority: 9.0
-    comprehensiveness: 8.6
-    discussion_volume: 7.4
-    info_volume: 7.6
-    signal_to_noise: 9.4
-    timeliness: 8.2
-    verifiability: 9.0
-    best_for: ["research_papers", "industry_news"]
-
-  importai.substack.com:
-    name: "Import AI"
-    archetype: "deep_editorial"
-    lang: "en"
-    access: "rss"
-    authority: 9.0
-    comprehensiveness: 8.5
-    discussion_volume: 6.8
-    info_volume: 7.6
-    signal_to_noise: 9.4
-    timeliness: 8.0
-    verifiability: 9.0
-    best_for: ["research_papers", "industry_news"]
-
-  lilianweng.github.io:
-    name: "Lil'Log"
-    archetype: "deep_editorial"
-    lang: "en"
-    access: "rss"
-    authority: 9.5
-    comprehensiveness: 9.2
-    discussion_volume: 6.2
-    info_volume: 6.0
-    signal_to_noise: 9.8
-    timeliness: 5.5
-    verifiability: 9.6
-    best_for: ["research_papers"]
-
-  semianalysis.com:
-    name: "SemiAnalysis"
-    archetype: "deep_editorial"
-    lang: "en"
-    access: "site_search"
-    authority: 9.2
-    comprehensiveness: 9.0
-    discussion_volume: 7.8
-    info_volume: 7.2
-    signal_to_noise: 9.2
-    timeliness: 8.2
-    verifiability: 9.0
-    best_for: ["industry_news", "research_papers"]
-
-  latent.space:
-    name: "Latent Space"
-    archetype: "deep_editorial"
-    lang: "en"
-    access: "rss"
-    authority: 8.6
-    comprehensiveness: 8.5
-    discussion_volume: 7.6
-    info_volume: 7.8
-    signal_to_noise: 8.8
-    timeliness: 8.4
-    verifiability: 8.4
-    best_for: ["projects_tools", "industry_news"]
-
   reuters.com:
     name: "Reuters"
     archetype: "deep_editorial"
@@ -501,35 +80,21 @@ platforms:
     signal_to_noise: 8.8
     timeliness: 9.6
     verifiability: 8.6
-    best_for: ["industry_news"]
+    best_for: ["industry_news", "general"]
 
-  arstechnica.com:
-    name: "Ars Technica"
+  ft.com:
+    name: "Financial Times"
     archetype: "deep_editorial"
     lang: "en"
-    access: "rss"
-    authority: 8.8
-    comprehensiveness: 8.5
-    discussion_volume: 7.8
-    info_volume: 8.6
-    signal_to_noise: 8.8
-    timeliness: 8.8
-    verifiability: 8.6
-    best_for: ["industry_news", "projects_tools"]
-
-  technologyreview.com:
-    name: "MIT Technology Review"
-    archetype: "deep_editorial"
-    lang: "en"
-    access: "rss"
-    authority: 9.0
-    comprehensiveness: 8.4
+    access: "site_search"
+    authority: 9.2
+    comprehensiveness: 8.6
     discussion_volume: 6.8
-    info_volume: 8.0
+    info_volume: 8.4
     signal_to_noise: 9.0
-    timeliness: 8.0
+    timeliness: 9.0
     verifiability: 8.6
-    best_for: ["industry_news", "research_papers"]
+    best_for: ["industry_news", "general"]
 
   caixin.com:
     name: "财新 (Caixin)"
@@ -543,83 +108,142 @@ platforms:
     signal_to_noise: 8.8
     timeliness: 8.6
     verifiability: 8.4
-    best_for: ["industry_news"]
+    best_for: ["industry_news", "general"]
 
-  infoq.cn:
-    name: "InfoQ 中文"
-    archetype: "deep_editorial"
-    lang: "zh"
-    access: "rss"
-    authority: 8.0
-    comprehensiveness: 8.4
-    discussion_volume: 6.8
-    info_volume: 8.4
-    signal_to_noise: 8.0
-    timeliness: 8.0
-    verifiability: 8.0
-    best_for: ["projects_tools", "industry_news"]
-
-  sspai.com:
-    name: "少数派"
-    archetype: "deep_editorial"
-    lang: "zh"
-    access: "rss"
-    authority: 7.6
-    comprehensiveness: 7.6
-    discussion_volume: 7.4
-    info_volume: 8.0
-    signal_to_noise: 8.6
-    timeliness: 7.8
-    verifiability: 7.8
-    best_for: ["product_experience", "projects_tools"]
-
-  jiqizhixin.com:
-    name: "机器之心"
+  thepaper.cn:
+    name: "澎湃新闻"
     archetype: "deep_editorial"
     lang: "zh"
     access: "site_search"
-    authority: 7.8
-    comprehensiveness: 8.6
+    authority: 8.0
+    comprehensiveness: 8.2
     discussion_volume: 7.4
-    info_volume: 9.0
-    signal_to_noise: 7.5
+    info_volume: 8.8
+    signal_to_noise: 7.8
     timeliness: 9.0
-    verifiability: 7.6
-    best_for: ["industry_news", "research_papers"]
+    verifiability: 7.8
+    best_for: ["industry_news", "general"]
 
-# Standardized intent-based "Breadth-First, Then Depth" sweep templates
+  wikipedia.org:
+    name: "Wikipedia"
+    archetype: "structured_data_artifacts"
+    lang: "both"
+    access: "site_search"
+    authority: 7.6
+    comprehensiveness: 9.4
+    discussion_volume: 5.0
+    info_volume: 9.8
+    signal_to_noise: 8.2
+    timeliness: 7.0
+    verifiability: 8.6
+    best_for: ["general", "research_papers"]
+    notes: "Starting point for baseline definitions and primary bibliography pointers; always trace citations to primary sources."
+
+  zhihu.com:
+    name: "知乎 (Zhihu)"
+    archetype: "community_practitioner"
+    lang: "zh"
+    access: "site_search"
+    authority: 7.5
+    comprehensiveness: 9.2
+    discussion_volume: 9.5
+    info_volume: 9.6
+    signal_to_noise: 6.6
+    timeliness: 8.4
+    verifiability: 7.0
+    best_for: ["product_experience", "projects_tools", "research_papers", "industry_news", "general"]
+    notes: "Cross-domain Chinese long-form Q&A hub; verify credentials and screen promotional answers in Stage 3b."
+
+  xiaohongshu.com:
+    name: "小红书 (Xiaohongshu)"
+    archetype: "community_practitioner"
+    lang: "zh"
+    access: "site_search"
+    authority: 6.2
+    comprehensiveness: 8.2
+    discussion_volume: 9.6
+    info_volume: 10.0
+    signal_to_noise: 5.8
+    timeliness: 9.5
+    verifiability: 5.6
+    best_for: ["product_experience", "industry_news"]
+    notes: "Cross-domain Chinese frontline user-experience pulse; strictly filter sponsored/affiliate notes in Stage 3b."
+
+  bilibili.com:
+    name: "哔哩哔哩 (Bilibili)"
+    archetype: "community_practitioner"
+    lang: "zh"
+    access: "site_search"
+    authority: 7.0
+    comprehensiveness: 8.4
+    discussion_volume: 9.2
+    info_volume: 9.4
+    signal_to_noise: 6.8
+    timeliness: 8.6
+    verifiability: 7.2
+    best_for: ["product_experience", "projects_tools", "research_papers"]
+
+  mp.weixin.qq.com:
+    name: "微信公众号 (WeChat Official Accounts)"
+    archetype: "deep_editorial"
+    lang: "zh"
+    access: "site_search"
+    authority: 7.4
+    comprehensiveness: 8.6
+    discussion_volume: 7.2
+    info_volume: 9.6
+    signal_to_noise: 6.6
+    timeliness: 8.8
+    verifiability: 6.8
+    best_for: ["industry_news", "general", "product_experience"]
+
+  reddit.com:
+    name: "Reddit"
+    archetype: "community_practitioner"
+    lang: "en"
+    access: "site_search"
+    authority: 7.4
+    comprehensiveness: 9.2
+    discussion_volume: 9.6
+    info_volume: 9.6
+    signal_to_noise: 7.0
+    timeliness: 9.4
+    verifiability: 7.2
+    best_for: ["product_experience", "projects_tools", "industry_news", "general"]
+
+# Universal domain-agnostic fallback intent bundles (augmented dynamically by <RUN_DIR>/discovered_sources.json)
 intent_bundles:
   general:
-    description: "Balanced breadth across official/academic, open-source code, deep editorial, and bilingual high-discussion hubs."
-    channel_a: ["hackernews", "arxiv", "hf_papers", "github", "v2ex", "juejin", "rss"]
+    description: "Universal balanced sweep combining run-discovered domain authorities with bilingual cross-domain hubs."
+    channel_a: ["rss"]
     channel_b_sites:
-      en: ["site:github.com", "site:reddit.com", "site:news.ycombinator.com", "site:openreview.net"]
-      zh: ["site:linux.do", "site:v2ex.com", "site:zhihu.com", "site:xiaohongshu.com"]
+      en: ["site:reuters.com OR site:ft.com", "site:reddit.com"]
+      zh: ["site:zhihu.com", "site:xiaohongshu.com", "site:caixin.com OR site:mp.weixin.qq.com"]
 
   projects_tools:
-    description: "Authoritative open-source projects, developer tools, architectures, and real engineering trade-offs."
-    channel_a: ["github", "hackernews", "v2ex", "juejin", "hf_papers", "rss"]
+    description: "Discovering practical tools, workflows, benchmarks, and real practitioner comparisons in any field."
+    channel_a: ["rss"]
     channel_b_sites:
-      en: ["site:github.com", "site:news.ycombinator.com", "site:reddit.com/r/LocalLLaMA OR site:reddit.com/r/programming", "site:producthunt.com"]
-      zh: ["site:linux.do", "site:v2ex.com", "site:zhihu.com", "site:xiaohongshu.com"]
+      en: ["site:reddit.com"]
+      zh: ["site:zhihu.com", "site:xiaohongshu.com", "site:bilibili.com"]
 
   research_papers:
-    description: "Frontier papers, technical paradigms, reproducible benchmarks, and lab releases."
-    channel_a: ["arxiv", "hf_papers", "github", "hackernews", "rss"]
+    description: "Tracking academic journals, official guidelines, whitepapers, and verifiable empirical data in any discipline."
+    channel_a: ["rss"]
     channel_b_sites:
-      en: ["site:arxiv.org", "site:openreview.net", "site:huggingface.co/papers", "site:paperswithcode.com", "site:reddit.com/r/MachineLearning"]
-      zh: ["site:zhihu.com", "site:linux.do", "site:jiqizhixin.com", "site:bilibili.com"]
+      en: ["site:doi.org OR site:scholar.google.com OR site:nature.com OR site:science.org"]
+      zh: ["site:zhihu.com", "site:mp.weixin.qq.com"]
 
   industry_news:
-    description: "Broad industry developments, lab launches, market shifts, and bilingual community sentiment."
-    channel_a: ["hackernews", "hf_papers", "github", "v2ex", "juejin", "rss"]
+    description: "Industry developments, regulatory changes, market reports, and frontline sentiment in any sector."
+    channel_a: ["rss"]
     channel_b_sites:
-      en: ["site:news.ycombinator.com", "site:reuters.com OR site:arstechnica.com", "site:reddit.com", "site:semianalysis.com"]
-      zh: ["site:linux.do", "site:zhihu.com", "site:xiaohongshu.com", "site:v2ex.com", "site:caixin.com OR site:36kr.com"]
+      en: ["site:reuters.com OR site:ft.com", "site:reddit.com"]
+      zh: ["site:caixin.com OR site:thepaper.cn", "site:zhihu.com", "site:xiaohongshu.com"]
 
   product_experience:
-    description: "Hands-on user reviews, real-world workflows, pros/cons, and pitfalls across Chinese & global communities."
-    channel_a: ["v2ex", "juejin", "hackernews", "rss"]
+    description: "Hands-on user reviews, long-term reliability feedback, comparisons, and pitfalls in any category."
+    channel_a: ["rss"]
     channel_b_sites:
-      en: ["site:reddit.com", "site:news.ycombinator.com", "site:producthunt.com", "site:github.com"]
-      zh: ["site:xiaohongshu.com", "site:zhihu.com", "site:linux.do", "site:v2ex.com", "site:sspai.com", "site:bilibili.com"]
+      en: ["site:reddit.com"]
+      zh: ["site:xiaohongshu.com", "site:zhihu.com", "site:bilibili.com"]

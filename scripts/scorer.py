@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Stage 3a Deterministic Rule Scoring, Deduplication, RRF Fusion, and Breadth-First Selection.
 
-Upgraded features:
-- Calibrated 7-factor intent-weighted source intelligence scoring via resources/source_matrix.yaml
-  (authority, comprehensiveness, discussion_volume, info_volume, signal_to_noise,
-   timeliness, verifiability)
-- Neutral engagement parity for authoritative no-vote primary/editorial domains
-- Anti-clickbait + anti-affiliate/promo spam filtering in signal density
-- Standard Reciprocal Rank Fusion (RRF, K=60) + CJK/EN near-duplicate clustering
-- Two-layer diversity reservation (5 orthogonal perspectives + 4 source archetypes)
-- Hard per-root-domain cap so high-star platforms never crowd out papers/communities
+Universal domain-agnostic core + optional hot-domain accelerator packs:
+- Loads effective 7-factor source matrix:
+    universal base (resources/source_matrix.yaml)
+    + optional domain pack (resources/domain_packs/<pack>.yaml)
+    + run-local dynamically discovered authorities (<RUN_DIR>/discovered_sources.json, highest priority)
+- Intent-aware dynamic 7-factor weighting + intent-affinity calibration
+- Universal 4-archetype classification (primary_authoritative, structured_data_artifacts,
+  deep_editorial, community_practitioner) with automatic parity for no-vote authoritative domains
+- Anti-clickbait + anti-affiliate/promo spam filtering
+- Standard RRF (K=60) + CJK/EN near-duplicate clustering + Two-Layer Diversity + Root-Domain Cap
 """
 from __future__ import annotations
 
@@ -21,16 +22,20 @@ from pathlib import Path
 from typing import Any
 
 from _common import (
+    ARCHETYPES,
     INTENTS,
     MODE_CONFIGS,
     PERSPECTIVES,
     RESOURCES_DIR,
     RRF_K,
+    detect_domain_pack,
     ensure_utf8_stdio,
     extract_domain,
     extract_source_family,
+    load_effective_source_matrix,
     load_yaml,
     log1p_safe,
+    normalize_archetype,
     read_json,
     read_jsonl,
     recency_decay_score,
@@ -40,13 +45,6 @@ from _common import (
 )
 
 ensure_utf8_stdio()
-
-ARCHETYPES = [
-    "official_academic",
-    "code_ecosystem",
-    "deep_editorial",
-    "high_discussion_community",
-]
 
 SOURCE_FACTORS = (
     "authority",
@@ -93,18 +91,27 @@ PLATFORM_LOG_REF: dict[str, float] = {
     "youtube": 10.3,
 }
 
-# Authoritative primary/editorial domains without public upvote/star counters receive fair engagement parity
+# Authoritative domains without public upvote/star counters receive fair engagement parity
 NO_ENGAGEMENT_PARITY_DOMAINS = frozenset({
     "arxiv.org",
     "openreview.net",
     "semanticscholar.org",
     "paperswithcode.com",
+    "pubmed.ncbi.nlm.nih.gov",
+    "clinicaltrials.gov",
+    "who.int",
+    "sec.gov",
+    "federalreserve.gov",
+    "worldbank.org",
+    "imf.org",
     "openai.com",
     "deepmind.google",
     "anthropic.com",
     "ai.meta.com",
     "nature.com",
     "science.org",
+    "thelancet.com",
+    "nejm.org",
     "ieee.org",
     "acm.org",
     "lilianweng.github.io",
@@ -133,12 +140,12 @@ PROMO_SPAM_PATTERNS = [
 
 SIGNAL_DATA_PATTERNS = [
     re.compile(r"\b\d+(?:\.\d+)?%"),
-    re.compile(r"\b(?:benchmark|ablation|latency|throughput|dataset|github\.com|arxiv|doi|rfc|v\d+\.\d+)\b", re.I),
-    re.compile(r"(实测|基准测试|源码|架构|论文|财报|数据对比|吞吐|延迟|复现|避坑|测评)"),
+    re.compile(r"\b(?:benchmark|ablation|latency|throughput|dataset|github\.com|arxiv|doi|rfc|clinical|trial|filing|standard|iso\s*\d+|v\d+\.\d+)\b", re.I),
+    re.compile(r"(实测|基准测试|源码|架构|论文|财报|年报|临床|国标|法条|数据对比|统计|复现|避坑|拆解|测评)"),
 ]
 
 PRIMARY_ARTIFACT_URL_RE = re.compile(
-    r"(?:arxiv\.org/(?:abs|pdf)/|openreview\.net/forum|github\.com/[^/]+/[^/]+(?:/releases)?|doi\.org/|/whitepaper|/spec/|/rfc\d+)",
+    r"(?:arxiv\.org/(?:abs|pdf)/|openreview\.net/forum|github\.com/[^/]+/[^/]+(?:/releases)?|doi\.org/|pubmed\.ncbi|clinicaltrials\.gov|/whitepaper|/guidelines|/regulation|/annual[-_]report|/filing|/spec/|/rfc\d+)",
     re.I,
 )
 
@@ -189,12 +196,19 @@ def _load_domain_rules(
     registry_path: Path,
     profile_path: Path,
     matrix_path: Path,
+    *,
     intent: str = "general",
+    domain_pack: str = "universal",
+    run_dir: Path | None = None,
 ) -> dict[str, Any]:
     tiers = load_yaml(tiers_path, {}) or {}
     registry = load_yaml(registry_path, {}) or {}
     profile = load_yaml(profile_path, {}) or {}
-    matrix = load_yaml(matrix_path, {}) or {}
+    effective = load_effective_source_matrix(
+        domain_pack=domain_pack,
+        run_dir=run_dir,
+        matrix_path=matrix_path,
+    )
 
     tier_map: dict[str, str] = {}
     for tier_key, label in (("tier_s", "S"), ("tier_a", "A"), ("tier_b", "B"), ("tier_c", "C")):
@@ -216,18 +230,17 @@ def _load_domain_rules(
     blacklist = {str(d).strip().lower() for d in (tiers.get("blacklist", []) or [])}
     blacklist.update(str(d).strip().lower() for d in (profile.get("blocked_domains", []) or []))
 
-    platforms = {
-        str(k).strip().lower(): v
-        for k, v in (matrix.get("platforms") or {}).items()
-        if isinstance(v, dict)
-    }
-    factor_weights = resolve_factor_weights(matrix, intent)
+    platforms = effective["platforms"]
+    discovered_platforms = effective["discovered_platforms"]
+    factor_weights = resolve_factor_weights(effective, intent)
 
     return {
+        "active_domain_pack": effective["active_domain_pack"],
         "tier_map": tier_map,
         "blacklist": blacklist,
         "profile": profile,
         "platforms": platforms,
+        "discovered_platforms": discovered_platforms,
         "factor_weights": factor_weights,
     }
 
@@ -258,24 +271,39 @@ def _match_domain_set(domain: str, domain_set: set[str]) -> bool:
 
 
 def infer_source_archetype(domain: str, url: str, platforms: dict[str, dict[str, Any]]) -> str:
+    """Classify a source into one of the 4 universal archetypes (works for any domain)."""
     prof = _match_domain_key(domain, platforms)
-    if isinstance(prof, dict) and prof.get("archetype") in ARCHETYPES:
-        return str(prof["archetype"])
+    if isinstance(prof, dict) and prof.get("archetype"):
+        return normalize_archetype(prof.get("archetype"))
+
     d = (domain or "").lower()
-    if d in {"github.com", "gitlab.com", "huggingface.co", "paperswithcode.com", "producthunt.com"}:
-        return "code_ecosystem"
+    u = (url or "").lower()
+
     if (
-        d in {"arxiv.org", "openreview.net", "semanticscholar.org", "nature.com", "science.org", "ieee.org", "acm.org"}
-        or d.endswith((".gov", ".gov.cn", ".edu", ".edu.cn", ".ac.uk"))
-        or d.startswith(("docs.", "developer.", "developers.", "spec.", "research."))
+        d in {"github.com", "gitlab.com", "huggingface.co", "paperswithcode.com", "producthunt.com", "clinicaltrials.gov", "statista.com", "worldbank.org", "imf.org", "wikipedia.org"}
+        or any(tok in u for tok in ("/benchmark", "/dataset", "/filing", "/annual-report", "/specs", "/database", "/data/"))
     ):
-        return "official_academic"
-    if d in {
-        "news.ycombinator.com", "reddit.com", "v2ex.com", "linux.do", "zhihu.com",
-        "xiaohongshu.com", "juejin.cn", "bilibili.com", "lobste.rs", "stackoverflow.com",
-        "x.com", "twitter.com", "dev.to",
-    }:
-        return "high_discussion_community"
+        return "structured_data_artifacts"
+
+    if (
+        d in {"arxiv.org", "openreview.net", "semanticscholar.org", "nature.com", "science.org", "thelancet.com", "nejm.org", "ieee.org", "acm.org", "pubmed.ncbi.nlm.nih.gov", "who.int", "sec.gov"}
+        or d.endswith((".gov", ".gov.cn", ".edu", ".edu.cn", ".ac.uk", ".int"))
+        or d.startswith(("docs.", "developer.", "developers.", "spec.", "research.", "standards."))
+        or any(tok in u for tok in ("/whitepaper", "/guidelines", "/regulation", "/standard", "/rfc"))
+    ):
+        return "primary_authoritative"
+
+    if (
+        d in {
+            "news.ycombinator.com", "reddit.com", "v2ex.com", "linux.do", "zhihu.com",
+            "xiaohongshu.com", "juejin.cn", "bilibili.com", "lobste.rs", "stackoverflow.com",
+            "x.com", "twitter.com", "dev.to", "xueqiu.com", "jisilu.cn", "smzdm.com",
+            "douban.com", "quora.com", "tieba.baidu.com",
+        }
+        or any(tok in u for tok in ("/forum", "/community", "/discuss", "/t/topic", "/question/", "/comments/"))
+    ):
+        return "community_practitioner"
+
     return "deep_editorial"
 
 
@@ -288,18 +316,21 @@ def _authority_and_matrix_score(
     intent: str = "general",
 ) -> tuple[str, float, str, float, dict[str, float] | None]:
     archetype = infer_source_archetype(domain, url, platforms)
+    prof = _match_domain_key(domain, platforms)
     matched_tier = _match_domain_key(domain, tier_map)
     if matched_tier is None:
-        if domain.endswith((".gov", ".gov.cn", ".edu", ".edu.cn", ".ac.uk")):
+        if isinstance(prof, dict):
+            auth_f = float(prof.get("authority", 7.0))
+            matched_tier = "S" if auth_f >= 9.0 else ("A" if auth_f >= 7.6 else ("B" if auth_f >= 6.0 else "C"))
+        elif domain.endswith((".gov", ".gov.cn", ".edu", ".edu.cn", ".ac.uk", ".int")):
             matched_tier = "S"
-        elif domain.startswith(("docs.", "developer.", "developers.", "spec.", "research.")):
+        elif domain.startswith(("docs.", "developer.", "developers.", "spec.", "research.", "standards.")):
             matched_tier = "S"
-        elif "/docs/" in url.lower() or "/whitepaper" in url.lower() or "/releases/tag/" in url.lower():
+        elif any(tok in url.lower() for tok in ("/docs/", "/whitepaper", "/guidelines", "/releases/tag/", "/annual-report")):
             matched_tier = "A"
         else:
             matched_tier = "C"
 
-    prof = _match_domain_key(domain, platforms)
     if isinstance(prof, dict):
         comp_100, pts, factors = compute_platform_index(prof, factor_weights, intent=intent)
         return matched_tier, pts, archetype, comp_100, factors
@@ -308,7 +339,12 @@ def _authority_and_matrix_score(
     return matched_tier, tier_points, archetype, round(tier_points * 5.0, 2), None
 
 
-def _engagement_score(item: dict[str, Any], domain: str, max_points: float = 8.0) -> float:
+def _engagement_score(
+    item: dict[str, Any],
+    domain: str,
+    platforms: dict[str, dict[str, Any]],
+    max_points: float = 8.0,
+) -> float:
     eng = item.get("engagement") or {}
     channels = item.get("channels_seen") or ["web"]
     best_norm = 0.0
@@ -329,8 +365,21 @@ def _engagement_score(item: dict[str, Any], domain: str, max_points: float = 8.0
                 best_norm = min(1.0, generic_val / 7.6)
     if best_norm > 0.0:
         return round(best_norm * max_points, 2)
-    if _match_domain_set(domain, set(NO_ENGAGEMENT_PARITY_DOMAINS)) or domain.endswith((".edu", ".gov")):
-        return round(max_points * 0.40, 2)  # 3.2 pts parity baseline
+
+    # Fair neutral parity for authoritative primary/data/editorial platforms without public vote counters
+    prof = _match_domain_key(domain, platforms)
+    is_no_vote_registered = (
+        isinstance(prof, dict)
+        and prof.get("archetype") in {"primary_authoritative", "structured_data_artifacts", "deep_editorial"}
+        and prof.get("access") != "api_keyless"
+        and float(prof.get("authority", 0)) >= 7.5
+    )
+    if (
+        is_no_vote_registered
+        or _match_domain_set(domain, set(NO_ENGAGEMENT_PARITY_DOMAINS))
+        or domain.endswith((".edu", ".edu.cn", ".gov", ".gov.cn", ".int", ".ac.uk"))
+    ):
+        return round(max_points * 0.40, 2)
     return 0.0
 
 
@@ -379,6 +428,8 @@ def score_and_select(
     mode: str,
     anchor_date: str,
     intent: str = "general",
+    domain_pack: str = "auto",
+    run_dir: Path | None = None,
     tiers_path: Path = RESOURCES_DIR / "domain_tiers.yaml",
     registry_path: Path = RESOURCES_DIR / "sources_registry.yaml",
     profile_path: Path = RESOURCES_DIR / "profile.yaml",
@@ -394,7 +445,15 @@ def score_and_select(
     max_per_family = int(cfg["max_per_domain"])
     max_per_root = max(3, math.ceil(top_k * 0.28))
 
-    rules = _load_domain_rules(tiers_path, registry_path, profile_path, matrix_path, intent=intent)
+    effective_pack = domain_pack
+    if effective_pack == "auto":
+        sample_blob = " ".join(f"{r.get('title', '')} {r.get('domain', '')}" for r in raw_items[:15])
+        effective_pack = detect_domain_pack(sample_blob, "auto")
+
+    rules = _load_domain_rules(
+        tiers_path, registry_path, profile_path, matrix_path,
+        intent=intent, domain_pack=effective_pack, run_dir=run_dir,
+    )
     tier_map = rules["tier_map"]
     blacklist = rules["blacklist"]
     platforms = rules["platforms"]
@@ -477,7 +536,7 @@ def score_and_select(
         auth_pts = float(item.pop("_auth_pts"))
         rec_pts = recency_decay_score(item.get("published_at"), anchor_date, half_life_days=half_life, max_points=10.0)
         rrf_pts = rrf_map.get(sid, 0.0)
-        eng_pts = _engagement_score(item, item["domain"], max_points=8.0)
+        eng_pts = _engagement_score(item, item["domain"], platforms, max_points=8.0)
         corrob_eng_pts = round(min(15.0, rrf_pts + eng_pts), 2)
         sig_pts = _signal_density_score(item, max_points=5.0)
         rule_total = round(min(50.0, auth_pts + rec_pts + corrob_eng_pts + sig_pts), 2)
@@ -526,7 +585,7 @@ def score_and_select(
                     if taken >= min_per_persp:
                         break
 
-    # Layer 2: Guarantee representation across all 4 source archetypes (Breadth-First!)
+    # Layer 2: Guarantee representation across all 4 universal source archetypes
     for arch in ARCHETYPES:
         taken = sum(1 for c in scored if c["source_id"] in selected_ids and c.get("source_archetype") == arch)
         for cand in scored:
@@ -568,12 +627,15 @@ def cmd_score(args: argparse.Namespace) -> int:
         raise SystemExit(f"ERROR: raw_items.jsonl is empty in {run_dir}. Ingest items first.")
 
     effective_intent = args.intent or manifest.get("intent") or "general"
+    effective_pack = args.domain or manifest.get("domain_pack") or detect_domain_pack(manifest.get("topic", ""), "auto")
 
     scored, dropped = score_and_select(
         raw_items,
         mode=manifest["mode"],
         anchor_date=manifest["anchor_date"],
         intent=effective_intent,
+        domain_pack=effective_pack,
+        run_dir=run_dir,
         tiers_path=Path(args.domain_tiers) if args.domain_tiers else RESOURCES_DIR / "domain_tiers.yaml",
         registry_path=Path(args.registry) if args.registry else RESOURCES_DIR / "sources_registry.yaml",
         profile_path=Path(args.profile) if args.profile else RESOURCES_DIR / "profile.yaml",
@@ -602,6 +664,7 @@ def cmd_score(args: argparse.Namespace) -> int:
 
     print(json.dumps({
         "status": "ok",
+        "domain_pack": effective_pack,
         "intent": effective_intent,
         "raw_input_count": len(raw_items),
         "dropped_blacklist": sum(1 for d in dropped if d["drop_stage"] == "rule_blacklist"),
@@ -628,12 +691,13 @@ def cmd_score(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="scorer.py", description="Deterministic 7-factor intent-weighted rule scoring, dedup, RRF, and breadth-first selection")
+    p = argparse.ArgumentParser(prog="scorer.py", description="Universal 7-factor intent-weighted rule scoring, dedup, RRF, and breadth-first selection")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     ps = sub.add_parser("score", help="Score raw_items.jsonl and select balanced Top-K candidates for fulltext fetch")
     ps.add_argument("--run-dir", required=True)
-    ps.add_argument("--intent", choices=INTENTS, help="Override intent factor-weight profile (defaults to manifest intent)")
+    ps.add_argument("--intent", choices=INTENTS, help="Override intent factor-weight profile")
+    ps.add_argument("--domain", help="Override domain pack (universal, tech_ai_coding, auto)")
     ps.add_argument("--half-life", type=float, help="Override recency half-life in days")
     ps.add_argument("--dedup-threshold", type=float, default=0.72)
     ps.add_argument("--top-k", type=int, help="Override Top-K selection count")

@@ -15,16 +15,18 @@ from pathlib import Path
 from typing import Any
 
 from _common import (
+    ARCHETYPES,
     MODE_CONFIGS,
-    RESOURCES_DIR,
     contains_secret,
+    detect_domain_pack,
     ensure_utf8_stdio,
-    load_yaml,
+    load_effective_source_matrix,
+    normalize_archetype,
     read_json,
     read_jsonl,
     write_json,
 )
-from scorer import ARCHETYPES, infer_source_archetype, root_domain_of
+from scorer import infer_source_archetype, root_domain_of
 
 ensure_utf8_stdio()
 
@@ -71,20 +73,18 @@ ZH_ECOSYSTEM_DOMAINS = frozenset({
     "linux.do", "v2ex.com", "zhihu.com", "xiaohongshu.com", "juejin.cn",
     "bilibili.com", "mp.weixin.qq.com", "infoq.cn", "sspai.com", "caixin.com",
     "thepaper.cn", "jiqizhixin.com", "36kr.com", "qbitai.com", "oschina.net",
+    "xueqiu.com", "jisilu.cn", "smzdm.com", "douban.com",
 })
 
 
-def _load_matrix_platforms() -> dict[str, dict[str, Any]]:
-    matrix = load_yaml(RESOURCES_DIR / "source_matrix.yaml", {}) or {}
-    return {
-        str(k).strip().lower(): v
-        for k, v in (matrix.get("platforms") or {}).items()
-        if isinstance(v, dict)
-    }
+def _load_matrix_platforms(run_dir: Path, manifest: dict[str, Any]) -> tuple[str, dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    pack = manifest.get("domain_pack") or detect_domain_pack(manifest.get("topic", ""), "auto")
+    effective = load_effective_source_matrix(domain_pack=pack, run_dir=run_dir)
+    return effective["active_domain_pack"], effective["platforms"], effective["discovered_platforms"]
 
 
 def check_breadth(run_dir: Path) -> tuple[int, dict[str, Any]]:
-    """Gate 1: Enforce standardized Breadth-First discovery BEFORE spending budget on deep fulltext reads."""
+    """Gate 1: Enforce standardized dynamic discovery & Breadth-First sweep BEFORE deep fulltext reads."""
     manifest = read_json(run_dir / "run_manifest.json")
     if not manifest:
         raise SystemExit(f"ERROR: run_manifest.json not found in {run_dir}")
@@ -96,7 +96,7 @@ def check_breadth(run_dir: Path) -> tuple[int, dict[str, Any]]:
     qmatrix = read_json(run_dir / "query_matrix.json", {"queries": []}) or {"queries": []}
     raw_items = read_jsonl(run_dir / "raw_items.jsonl")
     scored = read_jsonl(run_dir / "scored_candidates.jsonl")
-    platforms = _load_matrix_platforms()
+    active_pack, platforms, discovered = _load_matrix_platforms(run_dir, manifest)
 
     planned_persp = {q.get("perspective") for q in (qmatrix.get("queries") or []) if q.get("perspective")}
     missing_plan_persp = sorted(set(cfg["required_perspectives"]) - planned_persp)
@@ -129,8 +129,9 @@ def check_breadth(run_dir: Path) -> tuple[int, dict[str, Any]]:
         if rd:
             selected_roots[rd] = selected_roots.get(rd, 0) + 1
         if s.get("domain"):
+            arch = s.get("source_archetype")
             selected_archetypes.add(
-                s.get("source_archetype") or infer_source_archetype(s.get("domain", ""), s.get("raw_url", ""), platforms)
+                normalize_archetype(arch) if arch else infer_source_archetype(s.get("domain", ""), s.get("raw_url", ""), platforms)
             )
 
     max_root_name = ""
@@ -148,21 +149,35 @@ def check_breadth(run_dir: Path) -> tuple[int, dict[str, Any]]:
     failures: list[dict[str, Any]] = []
     next_actions: list[str] = []
 
+    disc_arches = {normalize_archetype(p.get("archetype")) for p in discovered.values()}
+    if active_pack == "universal" and (len(discovered) < 4 or len(disc_arches) < 2):
+        failures.append({
+            "check": "dynamic_sources_discovered",
+            "actual_sources": len(discovered),
+            "required_sources": 4,
+            "actual_archetypes": len(disc_arches),
+            "required_archetypes": 2,
+        })
+        next_actions.append(
+            "Universal domain requires Stage 1a dynamic source discovery: run `registry_cli.py discover-plan`, "
+            "search this field's authoritative sites, and register >= 4 vetted sources across >= 2 archetypes via `ledger.py register-sources`."
+        )
+
     if missing_plan_persp:
         failures.append({
             "check": "query_matrix_planned",
             "missing_perspectives": missing_plan_persp,
             "planned_queries": len(qmatrix.get("queries") or []),
         })
-        next_actions.append("Run `registry_cli.py breadth-plan` then `ledger.py plan` covering all required perspectives.")
+        next_actions.append("Run `registry_cli.py breadth-plan --run-dir <RUN_DIR>` then `ledger.py plan` covering all required perspectives.")
 
     if len(raw_items) < min_raw:
         failures.append({"check": "min_raw_candidates", "actual": len(raw_items), "required": min_raw})
-        next_actions.append("Run Channel A (`harvester.py --intent ...`) + Channel B bilingual site sweeps before scoring.")
+        next_actions.append("Run Channel A (`harvester.py`) + Channel B bilingual site sweeps before scoring.")
 
     if len(raw_roots) < min_roots:
         failures.append({"check": "min_raw_root_domains", "actual": len(raw_roots), "required": min_roots})
-        next_actions.append("Expand distinct root platforms across official labs, GitHub/HF, deep editorial, and discussion hubs.")
+        next_actions.append("Expand distinct root platforms across primary authoritative, structured data, deep editorial, and practitioner communities.")
 
     if len(raw_archetypes) < min_arch:
         missing_arch = sorted(set(ARCHETYPES) - raw_archetypes)
@@ -172,7 +187,7 @@ def check_breadth(run_dir: Path) -> tuple[int, dict[str, Any]]:
             "required": min_arch,
             "missing": missing_arch,
         })
-        next_actions.append(f"Sweep missing source archetypes {missing_arch} via `registry_cli.py breadth-plan`.")
+        next_actions.append(f"Sweep missing universal source archetypes {missing_arch} via `registry_cli.py breadth-plan --run-dir <RUN_DIR>`.")
 
     if "zh" in langs_req and "en" in langs_req:
         if zh_count == 0 or en_count == 0:
@@ -181,7 +196,7 @@ def check_breadth(run_dir: Path) -> tuple[int, dict[str, Any]]:
                 "zh_items": zh_count,
                 "en_items": en_count,
             })
-            next_actions.append("Ingest both Chinese (Linux.do/V2EX/Zhihu/Xiaohongshu) and English (arXiv/GitHub/HN/Reddit) candidates.")
+            next_actions.append("Ingest both Chinese and English authoritative/community candidates for bilingual breadth.")
 
     if len(selected) >= 8 and max_root_share > cap_share:
         failures.append({
@@ -200,9 +215,11 @@ def check_breadth(run_dir: Path) -> tuple[int, dict[str, Any]]:
     payload = {
         "stage": "breadth",
         "mode": mode,
+        "domain_pack": active_pack,
         "intent": manifest.get("intent", "general"),
         "passed": passed,
         "metrics": {
+            "discovered_sources": len(discovered),
             "planned_queries": len(qmatrix.get("queries") or []),
             "raw_candidates": len(raw_items),
             "raw_root_domains": len(raw_roots),
@@ -240,7 +257,7 @@ def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tup
     perspectives_covered = {c.get("perspective") for c in valid_cards if c.get("perspective")}
     sa_fulltext_count = sum(1 for c in sa_cards if c.get("fulltext_read"))
 
-    platforms = _load_matrix_platforms()
+    _, platforms, _ = _load_matrix_platforms(run_dir, manifest)
     archetypes_covered = {
         infer_source_archetype(c.get("domain", ""), c.get("raw_url", ""), platforms)
         for c in valid_cards
@@ -326,7 +343,7 @@ def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tup
             "missing": missing_arch,
         })
         delta_suggestions.append(
-            f"Broaden source archetypes ({missing_arch}): run `registry_cli.py breadth-plan` to sweep official/papers, GitHub/HF, deep editorial, and high-discussion communities (Linux.do, V2EX, HN, Zhihu, Xiaohongshu)."
+            f"Broaden universal source archetypes ({missing_arch}): sweep primary authoritative, structured data/artifacts, deep editorial, and practitioner communities for this domain."
         )
 
     delta_done = int(manifest.get("delta_rounds_completed", 0))
