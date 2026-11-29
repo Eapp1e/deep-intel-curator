@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="./assets/icon.svg" alt="Deep Intel Curator" width="72" height="72" />
+
 # Deep Intel Curator
 
 **面向 AI Agent 的防偷懒信息源搜罗、筛选、两段式打分与引用审计整合 Skill**
@@ -32,7 +34,7 @@
 | 大模型拍脑袋打分漂移 | **两段式可解释 100 分体系**：Python 确定性规则初筛（0–50 分）+ LLM 原文分批精读深度评估（0–50 分） |
 | 提前收尾、编造链接、截断敷衍 | **三阶段硬门禁脚本**：`gate_check.py` 依次执行 `--stage breadth`（广度门禁）→ `--stage coverage`（覆盖度门禁与 Delta 补搜）→ `--stage report`（终稿引用审计、防截断与注入披露） |
 | 每次调研从零开始、信源无法沉淀 | **自进化信源库飞轮**：`registry_cli.py` 自动提名本次新发现的 S/A 级优质信源写入 `sources_registry.yaml`，并支持 OPML 2.0 双向导出 |
-| 纯文本长报告难复核与分享 | **可选极简多主题可视化 HTML 报告**：`visualizer.py` 一键生成零 CDN 依赖的编辑部风单页报告，内置 5 套主题风格（`报刊 / 瑞士 / 北欧 / 宣纸 / 黑白`）、图标化明暗/跟随系统切换、精简 SVG 图表、悬浮 `[E#]` 引用预览与 PDF 打印排版 |
+| 纯文本长报告难复核与分享 | **可选极简多主题可视化 HTML 报告**：`visualizer.py` 一键生成零 CDN 依赖的自适应编辑部风单页报告（自动适配手机、笔记本与 27 寸 2K/4K 大屏），默认正文页纯净聚焦报告内容本身，信源台账与数据审计独立分栏，内置专属浏览器标签页图标、5 套主题风格（`报刊 / 瑞士 / 北欧 / 宣纸 / 黑白`）、图标化明暗/跟随系统切换、悬浮 `[E#]` 引用预览与纯净 PDF 打印排版 |
 
 ---
 
@@ -183,6 +185,8 @@ python scripts/registry_cli.py export-opml --out curated_sources.opml
 deep-intel-curator/
 ├── SKILL.md                         # Skill 主入口规范（渐进式披露）
 ├── README.md / README.zh-CN.md      # 中英文双语文档
+├── assets/
+│   └── icon.svg                     # Skill 专属几何图标（用于 README 及 HTML 报告标签页 Favicon）
 ├── pyproject.toml                   # 项目元数据与可选依赖声明
 ├── scripts/
 │   ├── _common.py                   # URL/DOI/arXiv 规范化、中英文相似度、安全扫描器
@@ -208,7 +212,7 @@ deep-intel-curator/
 │   └── profile.yaml                 # 默认模式、语种及外接集成配置
 ├── examples/                        # 检索计划、动态寻源与证据卡标准 JSON 示例
 └── tests/
-    └── test_pipeline.py             # 26 项单元、安全与全链路防偷懒门禁测试
+    └── test_pipeline.py             # 27 项单元、安全与全链路防偷懒门禁测试
 ```
 
 ---

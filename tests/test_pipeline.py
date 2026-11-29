@@ -1214,3 +1214,62 @@ def test_evo10_visualizer_empty_and_copy_cite(tmp_path: Path) -> None:
     html_txt = (rd / "report_visual.html").read_text(encoding="utf-8")
     assert "NaN" not in html_txt and "Infinity" not in html_txt
     assert "function copyCite(" in html_txt
+
+
+def test_visualizer_fluid_layout_content_focus_and_brand_favicon(tmp_path: Path) -> None:
+    """Verify fluid 27-inch adaptive layout, focused report view (appendix relocation), and embedded SVG favicon."""
+    from visualizer import split_report_and_appendix
+
+    icon_file = SCRIPTS_DIR.parent / "assets" / "icon.svg"
+    assert icon_file.exists() and "<svg" in icon_file.read_text(encoding="utf-8")
+
+    sample_md = (
+        "# 2026 前沿研究报告\n\n"
+        "## 核心结论速览（TL;DR）\n- 核心发现 A [E1]。\n\n"
+        "## 深度整合分析\n正文深度讨论内容 [E1]。\n\n"
+        "## 信息源评分排行榜与筛选透明表\n### 入选高价值信源\n| ID | 标题 |\n| --- | --- |\n| E1 | Source |\n\n"
+        "## 信息盲区与后续追踪建议\n需要持续追踪生产成本数据。\n\n"
+        "## 参考信源索引\n- [E1] https://example.org/a\n"
+    )
+    main_md, app_md = split_report_and_appendix(sample_md)
+    assert "核心发现 A" in main_md
+    assert "需要持续追踪生产成本数据" in main_md
+    assert "信息源评分排行榜与筛选透明表" not in main_md
+    assert "参考信源索引" not in main_md
+    assert "信息源评分排行榜与筛选透明表" in app_md
+    assert "参考信源索引" in app_md
+
+    r = _run_cli("ledger.py", "init", "--topic", "Focus UI Test", "--mode", "deep-dive", "--anchor-date", "2026-11-29", "--out-dir", str(tmp_path))
+    rd = Path(json.loads(r.stdout)["run_dir"])
+    assert _run_cli("ledger.py", "add-evidence", "--run-dir", str(rd), "--json", json.dumps([{
+        "url": "https://example.org/a", "title": "Primary Study", "perspective": "primary_official",
+        "source_role": "primary", "fulltext_read": True, "rule_score": 40,
+        "information_gain": 17, "evidence_rigor": 14, "depth_actionability": 14, "key_facts": ["Fact 1"],
+    }])).returncode == 0
+    (rd / "report.md").write_text(sample_md, encoding="utf-8")
+
+    r_vis = _run_cli("visualizer.py", "render", "--run-dir", str(rd), "--style", "paper", "--theme", "system")
+    assert r_vis.returncode == 0, r_vis.stderr
+    meta = json.loads(r_vis.stdout)
+    assert meta["appendix_relocated"] is True
+
+    html_txt = (rd / "report_visual.html").read_text(encoding="utf-8")
+    # Embedded custom SVG favicon
+    assert '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,' in html_txt
+    assert "%23E05536" in html_txt
+    # Viewport-adaptive fluid typography & wide container for large displays
+    assert "font-size: clamp(" in html_txt
+    assert "max-width: min(90vw, 1920px);" in html_txt
+    # Report view is focused: no pipeline HOPS/metrics strip or moved appendix inside #view-report
+    rep_start = html_txt.index('<section id="view-report"')
+    rep_end = html_txt.index('</section>', rep_start)
+    rep_section = html_txt[rep_start:rep_end]
+    assert "需要持续追踪生产成本数据" in rep_section
+    assert "HOPS" not in rep_section
+    assert "信息源评分排行榜与筛选透明表" not in rep_section
+    # Relocated metrics & appendix live inside #view-audit
+    aud_start = html_txt.index('<section id="view-audit"')
+    aud_section = html_txt[aud_start:]
+    assert "HOPS" in aud_section
+    assert "信息源评分排行榜与筛选透明表" in aud_section
+

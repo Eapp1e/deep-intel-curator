@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="./assets/icon.svg" alt="Deep Intel Curator" width="72" height="72" />
+
 # Deep Intel Curator
 
 **An Anti-Laziness Agent Skill for Multi-Source Information Discovery, Filtering, Two-Stage Scoring, and Citation-Verified Synthesis**
@@ -32,7 +34,7 @@ Asking an AI agent directly to "search and summarize topic X" often leads to two
 | Uncalibrated LLM scoring | **Two-Stage Explainable 100-Point Scoring** (0–50 deterministic Python rule score + 0–50 fulltext LLM semantic rubric) |
 | Premature wrap-up & hallucinated links | **Tri-Stage Hard Verification Gates** (`gate_check.py`: `--stage breadth` enforces pre-fetch breadth; `--stage coverage` forces Delta search on gaps; `--stage report` blocks hallucinated `[E#]` IDs, truncation placeholders, and undisclosed prompt injections) |
 | Ephemeral one-off research | **Self-Evolving Source Flywheel** (`registry_cli.py` nominates newly discovered S/A-tier domains for promotion into `sources_registry.yaml` with OPML 2.0 export) |
-| Plain text walls hard to review or share | **Optional Minimalist Multi-Theme Visual HTML Report** (`visualizer.py` renders a zero-CDN editorial report with 5 switchable themes `paper|swiss|nordic|sepia|mono`, icon-only Light/Dark/System toggle, simplified SVG visuals, floating `[E#]` previews, filterable ledger, and PDF print CSS) |
+| Plain text walls hard to review or share | **Optional Minimalist Multi-Theme Visual HTML Report** (`visualizer.py` renders a zero-CDN, viewport-adaptive editorial report scaling from mobile to 27"+ QHD/4K displays, with a content-first Report view, dedicated Sources & Audit tabs, embedded brand favicon, 5 switchable themes `paper|swiss|nordic|sepia|mono`, icon-only Light/Dark/System toggle, floating `[E#]` previews, offline CSV export, and clean PDF print CSS) |
 
 ---
 
@@ -183,6 +185,8 @@ python scripts/registry_cli.py export-opml --out curated_sources.opml
 deep-intel-curator/
 ├── SKILL.md                         # Primary agent skill entry point (progressive disclosure)
 ├── README.md / README.zh-CN.md      # Bilingual documentation
+├── assets/
+│   └── icon.svg                     # Geometric brand icon (used in README & HTML report favicon)
 ├── pyproject.toml                   # Package metadata & optional extras
 ├── scripts/
 │   ├── _common.py                   # Canonical URL/DOI/arXiv hashing, CJK similarity, security scanners
@@ -208,7 +212,7 @@ deep-intel-curator/
 │   └── profile.yaml                 # Default mode, languages, and integration hooks
 ├── examples/                        # Sample JSON contracts (plan, discovered sources, evidence cards)
 └── tests/
-    └── test_pipeline.py             # 26-test unit, security & full anti-laziness lifecycle suite
+    └── test_pipeline.py             # 27-test unit, security & full anti-laziness lifecycle suite
 ```
 
 ---
