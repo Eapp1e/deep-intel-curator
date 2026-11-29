@@ -30,14 +30,7 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Validate YAML resource configs
-        run: |
-          python -c "
-          import yaml, pathlib
-          for p in pathlib.Path('resources').glob('*.yaml'):
-              data = yaml.safe_load(p.read_text(encoding='utf-8'))
-              assert isinstance(data, dict), f'{p} must parse as mapping'
-          print('All resource YAML configs valid.')
-          "
+        run: python -c "import pathlib, yaml; files = sorted(pathlib.Path('resources').rglob('*.yaml')); assert files and all(isinstance(yaml.safe_load(p.read_text(encoding='utf-8')), dict) for p in files); print(f'All {len(files)} resource YAML configs valid.')"
 
       - name: Run pytest suite
         run: pytest -v
