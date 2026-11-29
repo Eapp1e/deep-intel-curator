@@ -1286,7 +1286,7 @@ def render_visual_report(
     if toc_links:
         toc_splitter_html = (
             '<div id="toc-splitter" class="toc-splitter" role="separator" aria-orientation="vertical" '
-            'title="拖动调整目录宽度，点击箭头或拖至边缘可收起/展开目录（双击重置）">'
+            'title="点击收起 / 展开目录，左右拖动调整宽度">'
             '<button id="toc-splitter-toggle" class="toc-splitter-toggle" type="button" '
             'title="收起 / 展开目录" aria-label="收起或展开目录" aria-expanded="true">'
             '<svg class="toc-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5"/></svg>'
@@ -1832,7 +1832,7 @@ def render_visual_report(
     display: none !important;
   }}
 
-  /* Interactive Vertical Divider Strictly Between TOC & Prose (Resize + Collapse/Expand) */
+  /* Whisper-Quiet Vertical Divider Strictly Between TOC & Prose (Zero-Chrome Until Hover) */
   .toc-splitter {{
     position: sticky; top: 4.8rem;
     height: calc(100vh - 7.5rem); min-height: 220px;
@@ -1847,39 +1847,41 @@ def render_visual_report(
     content: "";
     position: absolute; top: 0; bottom: 0; left: 50%;
     transform: translateX(-50%);
-    width: 1.5px;
+    width: 1px;
     background: var(--line);
-    border-radius: 2px;
-    transition: background-color 0.14s, width 0.14s;
+    opacity: 0.85;
+    transition: background-color 0.18s ease, width 0.18s ease, opacity 0.18s ease;
   }}
   .toc-splitter:hover::before,
-  body.is-resizing .toc-splitter::before,
-  html[data-toc-collapsed="true"] .toc-splitter:hover::before {{
-    width: 2.5px;
+  body.is-resizing .toc-splitter::before {{
+    width: 1.5px;
     background: var(--accent);
+    opacity: 0.85;
   }}
   .toc-splitter-toggle {{
     position: relative; z-index: 2;
-    width: 18px; height: 42px; padding: 0;
-    border: 1px solid var(--line-strong); border-radius: 999px;
+    width: 14px; height: 22px; padding: 0;
+    border: none; border-radius: 2px;
     background: var(--bg); color: var(--muted);
     display: inline-flex; align-items: center; justify-content: center;
     cursor: pointer;
-    opacity: 0.72;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-    transition: opacity 0.14s, color 0.14s, border-color 0.14s, background-color 0.14s, transform 0.14s;
+    opacity: 0;
+    transition: opacity 0.18s ease, color 0.18s ease;
+  }}
+  html[data-toc-collapsed="true"] .toc-splitter-toggle {{
+    opacity: 0.24;
   }}
   .toc-splitter:hover .toc-splitter-toggle,
   .toc-splitter-toggle:focus-visible,
-  html[data-toc-collapsed="true"] .toc-splitter-toggle {{
-    opacity: 1;
+  html[data-toc-collapsed="true"] .toc-splitter:hover .toc-splitter-toggle {{
+    opacity: 0.92;
   }}
   .toc-splitter-toggle:hover {{
-    color: var(--ink); border-color: var(--accent); background: var(--surface);
+    color: var(--accent);
   }}
   .toc-chev {{
-    width: 11px; height: 11px; stroke: currentColor; fill: none;
-    stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+    width: 9px; height: 9px; stroke: currentColor; fill: none;
+    stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
     transition: transform 0.16s ease;
   }}
   /* Chevron always points toward action direction:
@@ -1970,11 +1972,11 @@ def render_visual_report(
     cursor: pointer; padding: 0; transition: color 0.14s, background-color 0.14s, border-color 0.14s;
   }}
   .toc-act-btn:hover {{ color: var(--ink); background: var(--surface); border-color: var(--line); }}
-  /* Interactive Horizontal Divider Between TOC Title Row & TOC Links */
+  /* Whisper-Quiet Horizontal Divider Between TOC Title Row & TOC Links (Zero-Chrome Until Hover) */
   .toc-head-divider {{
     position: relative;
-    height: 16px;
-    margin: 0.08rem 0 0.42rem;
+    height: 14px;
+    margin: 0.06rem 0 0.42rem;
     cursor: row-resize;
     display: flex; align-items: center; justify-content: center;
     touch-action: none; user-select: none;
@@ -1985,33 +1987,36 @@ def render_visual_report(
     transform: translateY(-50%);
     height: 1px;
     background: var(--line);
-    transition: background-color 0.14s, height 0.14s;
+    opacity: 0.85;
+    transition: background-color 0.18s ease, height 0.18s ease, opacity 0.18s ease;
   }}
   .toc-head-divider:hover::before,
   .toc-head-divider:focus-visible::before {{
-    height: 2px;
+    height: 1.5px;
     background: var(--accent);
+    opacity: 0.85;
   }}
   .toc-hdiv-grip {{
     position: relative; z-index: 2;
-    width: 34px; height: 13px;
-    border: 1px solid var(--line); border-radius: 999px;
+    width: 18px; height: 10px;
+    border: none; border-radius: 2px;
     background: var(--bg); color: var(--muted);
     display: inline-flex; align-items: center; justify-content: center;
-    opacity: 0.65;
-    transition: opacity 0.14s, color 0.14s, border-color 0.14s, background-color 0.14s;
+    opacity: 0;
+    transition: opacity 0.18s ease, color 0.18s ease;
+  }}
+  html[data-toc-head-collapsed="true"] .toc-hdiv-grip {{
+    opacity: 0.24;
   }}
   .toc-head-divider:hover .toc-hdiv-grip,
   .toc-head-divider:focus-visible .toc-hdiv-grip,
-  html[data-toc-head-collapsed="true"] .toc-hdiv-grip {{
-    opacity: 1;
-  }}
-  .toc-head-divider:hover .toc-hdiv-grip {{
-    color: var(--ink); border-color: var(--accent); background: var(--surface);
+  html[data-toc-head-collapsed="true"] .toc-head-divider:hover .toc-hdiv-grip {{
+    opacity: 0.92;
+    color: var(--accent);
   }}
   .toc-hchev {{
-    width: 10px; height: 10px; stroke: currentColor; fill: none;
-    stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+    width: 9px; height: 9px; stroke: currentColor; fill: none;
+    stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
     transition: transform 0.16s ease;
   }}
   html[data-toc-head-collapsed="true"] .toc-hchev {{
@@ -2765,19 +2770,7 @@ def render_visual_report(
     splitter.addEventListener('click', ev => {{
       if (ev.target && ev.target.closest && ev.target.closest('#toc-splitter-toggle')) return;
       if (moved) {{ moved = false; return; }}
-      if (document.documentElement.getAttribute('data-toc-collapsed') === 'true') {{
-        toggleTocCollapse();
-      }}
-    }});
-    splitter.addEventListener('dblclick', ev => {{
-      if (ev.target && ev.target.closest && ev.target.closest('#toc-splitter-toggle')) return;
-      const isCol = document.documentElement.getAttribute('data-toc-collapsed') === 'true';
-      if (isCol) {{
-        toggleTocCollapse();
-      }} else {{
-        applyTocWidth(280);
-        showToast('目录宽度已重置');
-      }}
+      toggleTocCollapse();
     }});
   }})();
 
