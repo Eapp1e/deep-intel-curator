@@ -1,0 +1,217 @@
+<div align="center">
+
+# Deep Intel Curator
+
+**An Anti-Laziness Agent Skill for Multi-Source Information Discovery, Filtering, Two-Stage Scoring, and Citation-Verified Synthesis**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](./pyproject.toml)
+[![Agent Skill](https://img.shields.io/badge/Standard-Agent%20Skills%20(SKILL.md)-10B981.svg)](./SKILL.md)
+[![CI](https://github.com/Eapp1e/deep-intel-curator/actions/workflows/ci.yml/badge.svg)](https://github.com/Eapp1e/deep-intel-curator/actions/workflows/ci.yml)
+
+**English** | [简体中文](./README.zh-CN.md)
+
+</div>
+
+---
+
+## Why Deep Intel Curator?
+
+Asking an AI agent directly to "search and summarize topic X" often leads to two structural failure modes:
+
+- **Retrieval Laziness**: Running 1–2 shallow queries, judging pages from 2-line search snippets, skipping primary documentation or counter-evidence, and stopping prematurely.
+- **Context Degradation**: Flooding the model's context window with SEO content farms, syndicated duplicates, and raw HTML—causing hallucinated citations, confirmation bias, and superficial conclusions.
+
+**Deep Intel Curator** fixes this with **deterministic engineering guardrails** instead of wishful prompting:
+
+| Failure Mode | Deterministic Fix in `deep-intel-curator` |
+| :--- | :--- |
+| Shallow single-angle search | **5-Perspective Orthogonal Query Matrix** (`ledger.py plan` exits `2` if any required perspective—including `counterevidence`—is missing) |
+| Snippet-only skimming | **Tiered Full-Text Extraction** (`fetcher.py` saves clean Markdown on disk and tracks `fulltext_read` ratio inside the coverage gate) |
+| SEO farms & duplicate clutter | **Rule Filtering + CJK/EN Near-Duplicate Clustering + RRF Fusion** (`scorer.py` collapses clones, blocks content farms, and reserves diversity slots per perspective) |
+| Uncalibrated LLM scoring | **Two-Stage Explainable 100-Point Scoring** (0–50 deterministic Python rule score + 0–50 fulltext LLM semantic rubric) |
+| Premature wrap-up & hallucinated links | **Dual Hard Verification Gates** (`gate_check.py`: `--stage coverage` forces Delta search on gaps; `--stage report` blocks hallucinated `[E#]` IDs, truncation placeholders, and undisclosed prompt injections) |
+| Ephemeral one-off research | **Self-Evolving Source Flywheel** (`registry_cli.py` nominates newly discovered S/A-tier domains for promotion into `sources_registry.yaml` with OPML 2.0 export) |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    S0["Stage 0: Temporal Anchor & Profile"] --> S1["Stage 1: 5-Perspective Query Matrix (ledger.py plan)"]
+    S1 --> S2A["Channel A: Zero-Key Vertical Harvester\n(HN / arXiv / GitHub / Reddit / V2EX / Juejin / RSS)"]
+    S1 --> S2B["Channel B: Bilingual Open Web Search\n(Host Web Search / Parallel Subagents)"]
+    S2A --> INGEST["ledger.py ingest: Canonical DOI/arXiv/URL Merge"]
+    S2B --> INGEST
+    INGEST --> S3A["Stage 3a: Deterministic Rule Scoring (0–50)\nBlacklist + CJK/EN Dedup + RRF + Diversity Top-K"]
+    S3A --> FETCH["fetcher.py: Full-Text Markdown Extraction\n+ Untrusted Source Prompt-Injection Scan"]
+    FETCH --> S3B["Stage 3b: Batched LLM Fulltext Grading (0–50)\nStructured Evidence Cards (E1..En)"]
+    S3B --> GATE1{"Stage 4: Coverage Hard Gate\n(gate_check.py --stage coverage)"}
+    GATE1 -->|"Exit 2: Gaps Found (max 2 rounds)"| DELTA["Targeted Delta Search"]
+    DELTA --> S2B
+    GATE1 -->|"Exit 0: Pass"| S5["Stage 5: Evidence-Grounded Synthesis\n(+ Red-Team Critique in ultra mode)"]
+    S5 --> GATE2{"Report Hard Gate\n(gate_check.py --stage report)"}
+    GATE2 -->|"Exit 1: Fix & Retry (max 3 rounds)"| S5
+    GATE2 -->|"Exit 0: Verified"| S6["Stage 6: Delivery + New Source Nomination (OPML)"]
+```
+
+---
+
+## Operating Modes
+
+| Mode | Best For | Min Independent Domains | Key Output |
+| :--- | :--- | :---: | :--- |
+| **`deep-dive`** *(default)* | Thorough technical, product, or industry research requiring breadth, primary sources, and counter-evidence | ≥ 12 (≥ 30% primary, ≥ 2 counter) | Citation-verified synthesis report + transparent source scoring table + gap disclosure |
+| **`ultra`** | High-stakes due diligence or architectural decisions | ≥ 20 + parallel subagents + red-team pass | Full evidence audit trail + adversarially reviewed decision report |
+| **`radar`** | Recent 7–30 day news, releases, and community trends (14-day recency half-life) | ≥ 8 | High-signal ranked digest with cross-source corroboration |
+| **`source-hunt`** | Discovering and live-testing the best blogs, feeds, repos, and channels for a domain | ≥ 15 live-verified sources | S/A/B tiered source map + OPML 2.0 export |
+
+---
+
+## Two-Stage Explainable Scoring (0–100)
+
+$$\text{TotalScore}(0\text{–}100) = \text{RuleScore}_{\text{Python}}(0\text{–}50) + \text{SemanticScore}_{\text{LLM}}(0\text{–}50)$$
+
+- **Stage 3a — Deterministic Rule Score (`scripts/scorer.py`, 0–50)**:
+  - **Authority Tier (0–20)**: `resources/domain_tiers.yaml` + user registry (`S=20`, `A=15`, `B=10`, `C=5`; `Tier D` content farms auto-dropped).
+  - **Dynamic Half-Life Recency (0–10)**: $10 \times 2^{-\Delta t / H}$ (`radar`: $H=14\text{d}$; `deep-dive`/`ultra`: $H=180\text{d}$).
+  - **RRF Fusion & Normalized Engagement (0–15)**: Reciprocal Rank Fusion ($K=60$) across streams + per-platform $\log(1+x)$ normalized community engagement.
+  - **Signal Density (0–5)**: Rewards concrete numbers/benchmarks/code/citations and penalizes clickbait patterns.
+- **Stage 3b — Fulltext LLM Semantic Score (`references/scoring-rubric.md`, 0–50)**:
+  - **Information Gain (0–20)** + **Evidence Rigor (0–15)** + **Depth & Actionability (0–15)**.
+- **Grades**: **S** (85–100, core pillar) · **A** (70–84, strong support) · **B** (55–69, background context) · **DROP** (< 55, logged in drop summary).
+
+---
+
+## Installation
+
+`deep-intel-curator` follows the open **Agent Skills (`SKILL.md`)** specification and works with **Antigravity**, **Claude Code**, **Cursor**, **Codex**, and any `SKILL.md`-compatible agent harness.
+
+### 1. Clone & Install Core Dependencies
+
+```bash
+git clone https://github.com/Eapp1e/deep-intel-curator.git
+cd deep-intel-curator
+pip install -e .
+```
+
+Optional full extraction & feed extras (`trafilatura`, `feedparser`, `httpx`, `yt-dlp`):
+
+```bash
+pip install -e ".[full]"
+```
+
+### 2. Register the Skill in Your Agent
+
+- **Antigravity (Global)**: Symlink or copy this repository into `~/.gemini/config/skills/deep-intel-curator`
+- **Antigravity / Codex / Cursor (Workspace)**: Place inside `.agents/skills/deep-intel-curator`
+- **Claude Code**: Place inside `~/.claude/skills/deep-intel-curator` or `.claude/skills/deep-intel-curator`
+
+---
+
+## Quick Start
+
+### In Conversation (Agent Mode)
+
+Once installed, simply ask your AI agent naturally:
+
+- *"Use `deep-intel-curator` in `deep-dive` mode to research local-first AI knowledge base architectures in 2026."*
+- *"Run `deep-intel-curator` in `radar` mode for high-signal developments in embodied AI over the past 14 days."*
+- *"Use `deep-intel-curator` in `source-hunt` mode to find and vet the best primary sources for distributed systems, and export an OPML file."*
+
+### Direct CLI Pipeline Usage
+
+```bash
+# 1. Initialize run with temporal anchor
+python scripts/ledger.py init --topic "AI Agent Memory" --mode deep-dive --out-dir runs
+
+# 2. Register 5-perspective query matrix (rejects missing perspectives)
+python scripts/ledger.py plan --run-dir runs/<run_id> --file examples/sample_plan.json
+
+# 3. Harvest zero-key vertical sources (HN, arXiv, GitHub, Reddit, V2EX, Juejin, RSS)
+python scripts/harvester.py harvest --query "AI agent memory" --channels default --limit 10 --run-dir runs/<run_id>
+
+# 4. Deterministic rule score + blacklist + CJK/EN near-duplicate clustering + RRF + Top-K
+python scripts/scorer.py score --run-dir runs/<run_id>
+
+# 5. Extract clean fulltext Markdown + prompt-injection scan
+python scripts/fetcher.py fetch --run-dir runs/<run_id>
+
+# 6. Log Stage 3b graded evidence cards & run coverage hard gate
+python scripts/ledger.py add-evidence --run-dir runs/<run_id> --file examples/sample_evidence_cards.json
+python scripts/gate_check.py --stage coverage --run-dir runs/<run_id>
+
+# 7. Export verified bibliography & run final report hard gate
+python scripts/ledger.py export-bib --run-dir runs/<run_id> --out runs/<run_id>/bib_appendix.md
+python scripts/gate_check.py --stage report --run-dir runs/<run_id> --report runs/<run_id>/report.md
+
+# 8. Nominate high-scoring new domains & export OPML 2.0 (Folo / Inoreader / RSSHub)
+python scripts/registry_cli.py nominate --run-dir runs/<run_id>
+python scripts/registry_cli.py export-opml --out curated_sources.opml
+```
+
+---
+
+## Progressive Enhancement (Zero Paid Keys by Default)
+
+| Tier | Configuration | Capabilities |
+| :--- | :--- | :--- |
+| **L0 — Zero Config** *(default)* | No API keys needed | Host agent web search + keyless HN / arXiv / GitHub / Reddit / V2EX / Juejin / Dev.to / built-in RSS & Atom + `BeautifulSoup` / `trafilatura` / Jina Reader fallback |
+| **L1 — Optional Env Adapters** | Set any of `SEARXNG_URL`, `TAVILY_API_KEY`, `EXA_API_KEY`, `BRAVE_API_KEY`, `GITHUB_TOKEN`; optional `crawl4ai` (`--use-crawl4ai`) | Automatically enabled by `harvester.py --channels default` for higher recall and deeper extraction |
+| **L2 — Ecosystem Integrations** | Standard RSS/OPML & host-level MCP servers | Import/export OPML 2.0 with **Folo** / **RSSHub**; optionally pair with external MCP servers (e.g. **Firecrawl**, **TrendRadar**) |
+
+---
+
+## Repository Structure
+
+```text
+deep-intel-curator/
+├── SKILL.md                         # Primary agent skill entry point (progressive disclosure)
+├── README.md / README.zh-CN.md      # Bilingual documentation
+├── pyproject.toml                   # Package metadata & optional extras
+├── scripts/
+│   ├── _common.py                   # Canonical URL/DOI/arXiv hashing, CJK similarity, security scanners
+│   ├── ledger.py                    # Deterministic run state machine & evidence ledger CLI
+│   ├── harvester.py                 # Concurrent zero-key + L1 multi-source harvester
+│   ├── fetcher.py                   # Tiered fulltext Markdown extractor + prompt-injection isolation
+│   ├── scorer.py                    # Blacklist, CJK/EN clustering, RRF fusion, 50-pt rule scoring
+│   ├── gate_check.py                # Dual hard verification gates (coverage + report audit)
+│   └── registry_cli.py              # Self-evolving source registry & OPML 2.0 import/export
+├── references/                      # On-demand playbooks loaded per mode
+│   ├── workflow-deep-dive.md
+│   ├── workflow-radar.md
+│   ├── workflow-source-hunt.md
+│   ├── scoring-rubric.md
+│   └── report-templates.md
+├── resources/                       # Editable domain & personal preference configs
+│   ├── sources_registry.yaml        # 29 bilingual seed high-signal RSS/official sources
+│   ├── domain_tiers.yaml            # S/A/B/C authority tiers & content-farm blacklist
+│   └── profile.yaml                 # Default mode, languages, and integration hooks
+├── examples/                        # Sample JSON contracts for plan & evidence cards
+└── tests/
+    └── test_pipeline.py             # Unit & full anti-laziness lifecycle test suite
+```
+
+---
+
+## Testing
+
+```bash
+pip install -e ".[dev]"
+pytest -v
+```
+
+---
+
+## Security & Untrusted Content Defense
+
+All externally fetched pages are scanned for indirect prompt-injection patterns (English & Chinese) and isolated inside `<untrusted_source_data>` boundaries. Any cited source carrying an injection warning must be explicitly disclosed in the final report or `gate_check.py --stage report` will reject it. See [SECURITY.md](./SECURITY.md) for details.
+
+---
+
+## License & Acknowledgments
+
+Released under the [MIT License](./LICENSE).
+
+This project integrates proven research, fusion, and agent-verification patterns from the open-source ecosystem—including `mvanhorn/last30days-skill`, `bytedance/deer-flow`, `affaan-m/ECC`, `obra/superpowers`, `assafelovic/gpt-researcher`, and `LearningCircuit/local-deep-research`. See [NOTICE](./NOTICE) for full attributions.

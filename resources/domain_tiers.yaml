@@ -1,0 +1,125 @@
+version: "1.0"
+description: "Domain authority tiers (S=20, A=15, B=10, C=5) and content-farm / SEO scraper blacklist (Tier D = auto-drop)."
+
+# Tier S (20 pts): First-hand primary research, peer-reviewed journals, official docs/standards, core labs
+tier_s:
+  - arxiv.org
+  - openreview.net
+  - nature.com
+  - science.org
+  - cell.com
+  - ieee.org
+  - acm.org
+  - semanticscholar.org
+  - pubmed.ncbi.nlm.nih.gov
+  - aclanthology.org
+  - neurips.cc
+  - icml.cc
+  - github.com
+  - huggingface.co
+  - openai.com
+  - anthropic.com
+  - deepmind.google
+  - ai.google.dev
+  - research.google
+  - ai.meta.com
+  - engineering.fb.com
+  - docs.python.org
+  - developer.mozilla.org
+  - kubernetes.io
+  - datatracker.ietf.org
+  - w3.org
+  - sec.gov
+  - federalreserve.gov
+  - who.int
+  - nist.gov
+  - cloudflare.com
+  - martinfowler.com
+  - tech.meituan.com
+  - lilianweng.github.io
+  - krebsonsecurity.com
+
+# Tier A (15 pts): Reputable vertical media, respected engineering blogs, deep newsletters, serious journalism
+tier_a:
+  - reuters.com
+  - apnews.com
+  - ft.com
+  - bloomberg.com
+  - economist.com
+  - wsj.com
+  - bbc.com
+  - bbc.co.uk
+  - theguardian.com
+  - nytimes.com
+  - arstechnica.com
+  - technologyreview.com
+  - spectrum.ieee.org
+  - quantamagazine.org
+  - stratechery.com
+  - semianalysis.com
+  - simonwillison.net
+  - interconnects.ai
+  - latent.space
+  - pragmaticengineer.com
+  - lobste.rs
+  - lwn.net
+  - stackoverflow.blog
+  - netflixtechblog.com
+  - aws.amazon.com
+  - cloud.google.com
+  - learn.microsoft.com
+  - caixin.com
+  - thepaper.cn
+  - infoq.cn
+  - infoq.com
+  - sspai.com
+  - ruanyifeng.com
+  - coolshell.cn
+  - tldr.tech
+  - paulgraham.com
+
+# Tier B (10 pts): High-signal communities, mainstream tech news, mixed UGC requiring semantic verification
+tier_b:
+  - news.ycombinator.com
+  - reddit.com
+  - v2ex.com
+  - juejin.cn
+  - dev.to
+  - stackoverflow.com
+  - zhihu.com
+  - techcrunch.com
+  - theverge.com
+  - wired.com
+  - 36kr.com
+  - wallstreetcn.com
+  - jiemian.com
+  - huxiu.com
+  - jiqizhixin.com
+  - qbitai.com
+  - substack.com
+  - medium.com
+  - x.com
+  - twitter.com
+  - youtube.com
+  - wikipedia.org
+
+# Tier C (5 pts): Unknown or thin sites; must earn high LLM semantic score (fulltext proof) to survive
+tier_c:
+  - blogspot.com
+  - wordpress.com
+  - wixsite.com
+
+# Tier D (Auto-Drop): Known content farms, scraped-mirror SEO clones, low-signal press-release mills
+blacklist:
+  - baijiahao.baidu.com
+  - sohu.com
+  - 163.com
+  - toutiao.com
+  - csdn.net
+  - jianshu.com
+  - prnewswire.com
+  - businesswire.com
+  - globenewswire.com
+  - einpresswire.com
+  - softonic.com
+  - content-farm.example

@@ -1,0 +1,29 @@
+version: "1.0"
+description: "Personal research profile & preferences for deep-intel-curator."
+
+default_mode: "deep-dive"
+default_languages:
+  - "zh"
+  - "en"
+
+report_language: "zh-CN"
+
+focus_domains:
+  - "ai"
+  - "engineering"
+  - "tech"
+  - "business"
+
+# Additional user-blocked domains merged into domain_tiers.yaml blacklist at scoring time
+blocked_domains: []
+
+# Optional ecosystem integrations (activated only if configured)
+integrations:
+  rsshub_base_url: ""          # e.g. "https://rsshub.app" or self-hosted URL
+  searxng_url_env: "SEARXNG_URL"
+  tavily_key_env: "TAVILY_API_KEY"
+  exa_key_env: "EXA_API_KEY"
+  brave_key_env: "BRAVE_API_KEY"
+  external_mcp_hints:
+    - "firecrawl (optional AGPL-3.0 MCP for anti-bot scraping)"
+    - "TrendRadar (optional GPL-3.0 MCP for Chinese multi-platform hot trends)"

@@ -1,0 +1,35 @@
+THIRD-PARTY NOTICES AND ATTRIBUTIONS
+
+deep-intel-curator adapts and integrates open-source algorithms, collector
+patterns, and agent-skill governance practices from the following projects:
+
+1. mvanhorn/last30days-skill (MIT License)
+   https://github.com/mvanhorn/last30days-skill
+   - Reciprocal Rank Fusion (RRF, K=60) across retrieval streams
+   - CJK-aware hybrid character-trigram & token near-duplicate detection
+   - Per-platform log1p engagement weighting and diversity reservation
+   - Keyless vertical collectors (HN, arXiv, GitHub, Reddit, V2EX, Juejin, Dev.to, RSS)
+
+2. bytedance/deer-flow (MIT License)
+   https://github.com/bytedance/deer-flow
+   - Multi-phase deep research methodology and parallel subagent isolation
+
+3. affaan-m/ECC (MIT License)
+   https://github.com/affaan-m/ECC
+   - Untrusted Sources prompt-injection defense guardrails and attribution rules
+
+4. obra/superpowers (MIT License)
+   https://github.com/obra/superpowers
+   - Verification-Before-Completion discipline and progressive disclosure design
+
+5. assafelovic/gpt-researcher (Apache-2.0 License) &
+   LearningCircuit/local-deep-research (MIT License)
+   https://github.com/assafelovic/gpt-researcher
+   https://github.com/LearningCircuit/local-deep-research
+   - Planner-Executor-Publisher separation and iterative gap-filling verification
+
+Optional External Ecosystem Integrations (not vendored; invoked via external tools/APIs):
+- unclecode/crawl4ai (Apache-2.0): optional high-fidelity Markdown extraction
+- DIYgod/RSSHub (MIT) & RSSNext/Folo: RSS & OPML 2.0 ecosystem interop
+- firecrawl/firecrawl (AGPL-3.0), sansan0/TrendRadar (GPL-3.0),
+  searxng/searxng (AGPL-3.0): optional external MCP / HTTP endpoints only

@@ -1,0 +1,240 @@
+version: "1.0"
+description: "Curated bilingual high-signal seed sources (supports continuous promotion via registry_cli.py & OPML/RSSHub interop)."
+
+sources:
+  # --- AI Research & Engineering (Primary & High-Signal) ---
+  - name: "OpenAI News"
+    url: "https://openai.com/news/"
+    feed_url: "https://openai.com/news/rss.xml"
+    category: "ai"
+    lang: "en"
+    tier: "S"
+    tags: ["ai", "llm", "official", "research"]
+
+  - name: "Google DeepMind Blog"
+    url: "https://deepmind.google/discover/blog/"
+    feed_url: "https://deepmind.google/blog/rss.xml"
+    category: "ai"
+    lang: "en"
+    tier: "S"
+    tags: ["ai", "research", "official"]
+
+  - name: "Hugging Face Blog"
+    url: "https://huggingface.co/blog"
+    feed_url: "https://huggingface.co/blog/feed.xml"
+    category: "ai"
+    lang: "en"
+    tier: "S"
+    tags: ["ai", "open-source", "ml", "official"]
+
+  - name: "Simon Willison's Weblog"
+    url: "https://simonwillison.net/"
+    feed_url: "https://simonwillison.net/atom/everything/"
+    category: "ai"
+    lang: "en"
+    tier: "A"
+    tags: ["ai", "llm", "engineering", "tools"]
+
+  - name: "Lilian Weng (Lil'Log)"
+    url: "https://lilianweng.github.io/"
+    feed_url: "https://lilianweng.github.io/index.xml"
+    category: "ai"
+    lang: "en"
+    tier: "S"
+    tags: ["ai", "deep-dive", "agents", "ml"]
+
+  - name: "Interconnects AI (Nathan Lambert)"
+    url: "https://www.interconnects.ai/"
+    feed_url: "https://www.interconnects.ai/feed"
+    category: "ai"
+    lang: "en"
+    tier: "A"
+    tags: ["ai", "rlhf", "open-weights", "newsletter"]
+
+  - name: "Latent Space"
+    url: "https://www.latent.space/"
+    feed_url: "https://www.latent.space/feed"
+    category: "ai"
+    lang: "en"
+    tier: "A"
+    tags: ["ai", "ai-engineering", "agents", "podcast"]
+
+  - name: "Import AI (Jack Clark)"
+    url: "https://importai.substack.com/"
+    feed_url: "https://importai.substack.com/feed"
+    category: "ai"
+    lang: "en"
+    tier: "A"
+    tags: ["ai", "policy", "research", "newsletter"]
+
+  - name: "TLDR AI"
+    url: "https://tldr.tech/ai"
+    feed_url: "https://tldr.tech/api/rss/ai"
+    category: "ai"
+    lang: "en"
+    tier: "A"
+    tags: ["ai", "digest", "news"]
+
+  - name: "ChinAI Newsletter"
+    url: "https://chinai.substack.com/"
+    feed_url: "https://chinai.substack.com/feed"
+    category: "ai"
+    lang: "en"
+    tier: "A"
+    tags: ["ai", "china-ai", "translation", "analysis"]
+
+  # --- Software Architecture & Systems Engineering ---
+  - name: "Martin Fowler"
+    url: "https://martinfowler.com/"
+    feed_url: "https://martinfowler.com/feed.atom"
+    category: "engineering"
+    lang: "en"
+    tier: "S"
+    tags: ["architecture", "software", "engineering"]
+
+  - name: "Cloudflare Blog"
+    url: "https://blog.cloudflare.com/"
+    feed_url: "https://blog.cloudflare.com/rss/"
+    category: "engineering"
+    lang: "en"
+    tier: "S"
+    tags: ["infrastructure", "security", "systems", "official"]
+
+  - name: "Engineering at Meta"
+    url: "https://engineering.fb.com/"
+    feed_url: "https://engineering.fb.com/feed/"
+    category: "engineering"
+    lang: "en"
+    tier: "S"
+    tags: ["systems", "infra", "ai", "official"]
+
+  - name: "Netflix TechBlog"
+    url: "https://netflixtechblog.com/"
+    feed_url: "https://netflixtechblog.com/feed"
+    category: "engineering"
+    lang: "en"
+    tier: "A"
+    tags: ["distributed-systems", "architecture", "official"]
+
+  - name: "Pragmatic Engineer"
+    url: "https://newsletter.pragmaticengineer.com/"
+    feed_url: "https://newsletter.pragmaticengineer.com/feed"
+    category: "engineering"
+    lang: "en"
+    tier: "A"
+    tags: ["engineering", "industry", "career", "newsletter"]
+
+  - name: "Lobsters"
+    url: "https://lobste.rs/"
+    feed_url: "https://lobste.rs/rss"
+    category: "engineering"
+    lang: "en"
+    tier: "A"
+    tags: ["programming", "systems", "community"]
+
+  # --- Chinese Tech, Engineering & Deep Analysis ---
+  - name: "美团技术团队"
+    url: "https://tech.meituan.com/"
+    feed_url: "https://tech.meituan.com/feed/"
+    category: "engineering"
+    lang: "zh"
+    tier: "S"
+    tags: ["engineering", "architecture", "china-tech", "official"]
+
+  - name: "阮一峰的网络日志"
+    url: "https://www.ruanyifeng.com/blog/"
+    feed_url: "https://www.ruanyifeng.com/blog/atom.xml"
+    category: "tech"
+    lang: "zh"
+    tier: "A"
+    tags: ["tech", "weekly", "open-source", "zh"]
+
+  - name: "InfoQ 中文"
+    url: "https://www.infoq.cn/"
+    feed_url: "https://www.infoq.cn/feed.xml"
+    category: "engineering"
+    lang: "zh"
+    tier: "A"
+    tags: ["architecture", "ai", "cloud", "zh"]
+
+  - name: "少数派 (sspai)"
+    url: "https://sspai.com/"
+    feed_url: "https://sspai.com/feed"
+    category: "tech"
+    lang: "zh"
+    tier: "A"
+    tags: ["productivity", "tools", "digital-life", "zh"]
+
+  - name: "酷壳 (CoolShell)"
+    url: "https://coolshell.cn/"
+    feed_url: "https://coolshell.cn/feed"
+    category: "engineering"
+    lang: "zh"
+    tier: "A"
+    tags: ["systems", "architecture", "classic", "zh"]
+
+  # --- Tech Journalism, Business & Global News ---
+  - name: "Ars Technica"
+    url: "https://arstechnica.com/"
+    feed_url: "https://feeds.arstechnica.com/arstechnica/index"
+    category: "tech"
+    lang: "en"
+    tier: "A"
+    tags: ["tech", "science", "hardware", "policy"]
+
+  - name: "MIT Technology Review"
+    url: "https://www.technologyreview.com/"
+    feed_url: "https://www.technologyreview.com/feed/"
+    category: "tech"
+    lang: "en"
+    tier: "A"
+    tags: ["ai", "biotech", "deep-tech", "analysis"]
+
+  - name: "Stratechery (Ben Thompson)"
+    url: "https://stratechery.com/"
+    feed_url: "https://stratechery.com/feed/"
+    category: "business"
+    lang: "en"
+    tier: "A"
+    tags: ["strategy", "business", "tech-industry"]
+
+  - name: "BBC News World"
+    url: "https://www.bbc.com/news/world"
+    feed_url: "https://feeds.bbci.co.uk/news/world/rss.xml"
+    category: "news"
+    lang: "en"
+    tier: "A"
+    tags: ["global", "news", "macro"]
+
+  - name: "BBC 中文"
+    url: "https://www.bbc.com/zhongwen/simp"
+    feed_url: "https://feeds.bbci.co.uk/zhongwen/simp/rss.xml"
+    category: "news"
+    lang: "zh"
+    tier: "A"
+    tags: ["global", "news", "zh"]
+
+  # --- Security & Science ---
+  - name: "Krebs on Security"
+    url: "https://krebsonsecurity.com/"
+    feed_url: "https://krebsonsecurity.com/feed/"
+    category: "security"
+    lang: "en"
+    tier: "S"
+    tags: ["security", "investigation", "cybersecurity"]
+
+  - name: "Nature News"
+    url: "https://www.nature.com/news"
+    feed_url: "https://www.nature.com/nature.rss"
+    category: "academic"
+    lang: "en"
+    tier: "S"
+    tags: ["science", "academic", "peer-reviewed"]
+
+  - name: "Paul Graham Essays"
+    url: "https://paulgraham.com/articles.html"
+    feed_url: "http://www.aaronsw.com/2002/feeds/pgessays.rss"
+    category: "business"
+    lang: "en"
+    tier: "A"
+    tags: ["startups", "essays", "strategy"]
