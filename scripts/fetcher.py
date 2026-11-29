@@ -36,6 +36,7 @@ from _common import (
     ensure_utf8_stdio,
     extract_domain,
     now_utc_iso,
+    parse_date_utc,
     read_json,
     read_jsonl,
     sanitize_untrusted_delimiters,
@@ -235,6 +236,97 @@ def _extract_github_readme(url: str, timeout: int = 10) -> str:
     return ""
 
 
+FEED_MIME_TYPES = frozenset({
+    "application/rss+xml",
+    "application/atom+xml",
+    "application/feed+json",
+    "text/xml",
+})
+
+
+def _extract_page_metadata(html_text: str, base_url: str) -> dict[str, Any]:
+    """Extract RSS/Atom feed links, published_at, and author from HTML <head> / JSON-LD."""
+    soup = BeautifulSoup(html_text, "html.parser")
+    feeds: list[str] = []
+    pub_raw = ""
+    author = ""
+
+    for link in soup.find_all("link"):
+        rels = [str(r).lower() for r in (link.get("rel") or [])]
+        ltype = str(link.get("type") or "").split(";")[0].strip().lower()
+        href = str(link.get("href") or "").strip()
+        if "alternate" in rels and ltype in FEED_MIME_TYPES and href:
+            full = urljoin(base_url, href)
+            if full.startswith(("http://", "https://")) and full not in feeds:
+                feeds.append(full)
+
+    # Fallback: same-origin <a href=".../feed.atom | rss.xml | atom.xml | /feed"> links
+    if not feeds:
+        base_dom = extract_domain(base_url)
+        feed_href_re = re.compile(r"(?:/(?:feed|rss|atom|index)\.(?:xml|atom|rss)|/(?:feed|rss)/?)$", re.IGNORECASE)
+        for anchor in soup.find_all("a", href=True):
+            href = str(anchor.get("href") or "").strip()
+            if not href or href.startswith(("#", "javascript:", "mailto:")):
+                continue
+            full = urljoin(base_url, href)
+            parsed_f = urlparse(full)
+            if full.startswith(("http://", "https://")) and extract_domain(full) == base_dom and feed_href_re.search(parsed_f.path):
+                if full not in feeds:
+                    feeds.append(full)
+
+    # Meta tags for publication date & author
+    date_meta_keys = {
+        "article:published_time", "og:published_time", "pubdate", "publishdate",
+        "publish_date", "date", "dc.date", "dc.date.issued", "datepublished",
+    }
+    for meta in soup.find_all("meta"):
+        k = str(meta.get("property") or meta.get("name") or meta.get("itemprop") or "").strip().lower()
+        v = str(meta.get("content") or "").strip()
+        if not v:
+            continue
+        if not pub_raw and k in date_meta_keys:
+            pub_raw = v
+        if not author and k in {"author", "article:author", "dc.creator"}:
+            author = v[:120]
+
+    # JSON-LD fallback
+    if not pub_raw or not author:
+        for sc in soup.find_all("script", attrs={"type": re.compile(r"ld\+json", re.I)}):
+            raw_ld = (sc.string or sc.get_text() or "").strip()
+            if not raw_ld:
+                continue
+            try:
+                parsed = json.loads(raw_ld)
+            except Exception:
+                continue
+            objs = parsed if isinstance(parsed, list) else (parsed.get("@graph") if isinstance(parsed, dict) and isinstance(parsed.get("@graph"), list) else [parsed])
+            for obj in objs:
+                if not isinstance(obj, dict):
+                    continue
+                if not pub_raw and obj.get("datePublished"):
+                    pub_raw = str(obj["datePublished"]).strip()
+                if not author and obj.get("author"):
+                    a_val = obj["author"]
+                    if isinstance(a_val, str):
+                        author = a_val[:120]
+                    elif isinstance(a_val, dict) and a_val.get("name"):
+                        author = str(a_val["name"])[:120]
+                    elif isinstance(a_val, list) and a_val and isinstance(a_val[0], dict) and a_val[0].get("name"):
+                        author = str(a_val[0]["name"])[:120]
+
+    if not pub_raw:
+        t_elem = soup.find("time")
+        if t_elem and t_elem.get("datetime"):
+            pub_raw = str(t_elem["datetime"]).strip()
+
+    dt = parse_date_utc(pub_raw) if pub_raw else None
+    return {
+        "discovered_feeds": feeds[:5],
+        "published_at_detected": dt.strftime("%Y-%m-%d") if dt else "",
+        "author_detected": author,
+    }
+
+
 def _extract_with_trafilatura(html_text: str, url: str) -> str:
     try:
         import trafilatura  # type: ignore
@@ -366,6 +458,9 @@ def fetch_single_url(
             "method": "blocked",
             "char_count": 0,
             "truncated": False,
+            "discovered_feeds": [],
+            "published_at_detected": "",
+            "author_detected": "",
             "injection_warning": False,
             "injection_hits": [],
             "error": f"SSRF_BLOCKED: {url_err}",
@@ -377,12 +472,17 @@ def fetch_single_url(
     title = ""
     method = "none"
     error = ""
+    page_meta: dict[str, Any] = {"discovered_feeds": [], "published_at_detected": "", "author_detected": ""}
 
     # Tier 0: Clean GitHub raw README fast-path for root repo URLs
     gh_readme = _extract_github_readme(url, timeout=min(timeout, 10))
     if len(gh_readme) >= 200:
         text = gh_readme
         method = "github_raw_readme"
+        m_gh = GITHUB_ROOT_REPO_RE.match(url.strip())
+        if m_gh:
+            owner, repo = m_gh.group(1), m_gh.group(2).removesuffix(".git")
+            page_meta["discovered_feeds"] = [f"https://github.com/{owner}/{repo}/releases.atom"]
 
     if not text and use_crawl4ai:
         c4_text = _extract_with_crawl4ai(url, timeout=timeout + 10)
@@ -391,7 +491,7 @@ def fetch_single_url(
             method = "crawl4ai"
 
     if not text:
-        status, hdrs, raw_bytes, _, get_err = _safe_http_get(url, headers=HEADERS, timeout=timeout)
+        status, hdrs, raw_bytes, final_url, get_err = _safe_http_get(url, headers=HEADERS, timeout=timeout)
         if get_err:
             error = get_err
         elif status >= 400:
@@ -404,6 +504,7 @@ def fetch_single_url(
                 text = decoded.strip()
                 method = "raw_text"
             elif "html" in ctype or "xml" in ctype or "<html" in decoded[:500].lower():
+                page_meta = _extract_page_metadata(decoded, final_url or url)
                 traf = _extract_with_trafilatura(decoded, url)
                 if len(traf) >= 250:
                     text = traf
@@ -444,6 +545,9 @@ def fetch_single_url(
         "method": method,
         "char_count": len(safe_markdown),
         "truncated": truncated,
+        "discovered_feeds": page_meta.get("discovered_feeds") or [],
+        "published_at_detected": page_meta.get("published_at_detected") or "",
+        "author_detected": page_meta.get("author_detected") or "",
         "injection_warning": bool(injection_hits),
         "injection_hits": injection_hits,
         "error": error if not ok else "",
@@ -458,6 +562,12 @@ def _save_fulltext_file(out_path: Path, item: dict[str, Any], result: dict[str, 
         if result["injection_warning"]
         else "clean\n"
     )
+    pub_line = f"published_at_detected: {result['published_at_detected']}\n" if result.get("published_at_detected") else ""
+    feeds_line = (
+        f"discovered_feeds: {json.dumps(result['discovered_feeds'], ensure_ascii=False)}\n"
+        if result.get("discovered_feeds")
+        else ""
+    )
     body = sanitize_untrusted_delimiters(result.get("markdown", ""))
     content = (
         f"---\n"
@@ -467,6 +577,8 @@ def _save_fulltext_file(out_path: Path, item: dict[str, Any], result: dict[str, 
         f"title: {json.dumps(title, ensure_ascii=False)}\n"
         f"fetch_method: {result['method']}\n"
         f"fetched_utc: {now_utc_iso()}\n"
+        f"{pub_line}"
+        f"{feeds_line}"
         f"char_count: {result['char_count']}\n"
         f"injection_scan: {inj_note}"
         f"---\n\n"

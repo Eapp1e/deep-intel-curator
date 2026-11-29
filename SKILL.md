@@ -109,9 +109,10 @@ run path returned by Stage 0.
 - **Channel A (Adaptive Vertical & RSS Harvester)**: Auto-adapts to `domain_pack`
   (`tech_ai_coding` runs keyless HN/arXiv/HF Papers/GitHub/V2EX/Juejin/RSS;
   `universal` runs domain-neutral RSS + configured L1 search engines and outputs
-  site-scoped queries from `<RUN_DIR>/discovered_sources.json` without tech-only noise):
+  site-scoped queries from `<RUN_DIR>/discovered_sources.json` without tech-only noise).
+  Pass `--zh-query` alongside `--query` to harvest English and Chinese hubs in one concurrent call:
   ```bash
-  python "<SKILL_DIR>/scripts/harvester.py" harvest --query "<QUERY>" --run-dir "<RUN_DIR>"
+  python "<SKILL_DIR>/scripts/harvester.py" harvest --query "<EN_QUERY>" --zh-query "<ZH_QUERY>" --run-dir "<RUN_DIR>"
   ```
 - **Channel B (Bilingual & Site-Scoped Breadth Sweep)**: Execute host `search_web`
   (and parallel `research` subagents for `deep-dive`/`ultra`) covering `B1..B10`
@@ -153,13 +154,15 @@ python "<SKILL_DIR>/scripts/gate_check.py" --stage coverage --run-dir "<RUN_DIR>
   `--allow-override-after-max` and disclose the exact gaps in the final report).
 
 ### Stage 5 — Synthesis, Citation Verification & Report Gate
-1. Export the verified scoring transparency table & reference index:
+1. Export the verified scoring transparency table and (for `deep-dive`/`ultra`)
+   the perspective-grouped synthesis brief + red-team tensions checklist:
    ```bash
    python "<SKILL_DIR>/scripts/ledger.py" export-bib --run-dir "<RUN_DIR>" --out "<RUN_DIR>/bib_appendix.md"
+   python "<SKILL_DIR>/scripts/ledger.py" export-brief --run-dir "<RUN_DIR>" --out "<RUN_DIR>/synthesis_brief.md"
    ```
-2. Draft `<RUN_DIR>/report.md` strictly from `evidence_cards.jsonl` following
-   [report-templates.md](./references/report-templates.md), binding every factual
-   claim to `[E#]` IDs. For `ultra` mode, run the Red-Team pass before finalizing.
+2. Draft `<RUN_DIR>/report.md` strictly from `evidence_cards.jsonl` / `synthesis_brief.md`
+   following [report-templates.md](./references/report-templates.md), binding every
+   factual claim to `[E#]` IDs. For `ultra` mode, run the Red-Team pass before finalizing.
 3. Run the final report verification gate (fix and retry up to 3 times on `Exit 1`):
    ```bash
    python "<SKILL_DIR>/scripts/gate_check.py" --stage report --run-dir "<RUN_DIR>" --report "<RUN_DIR>/report.md"
@@ -172,15 +175,24 @@ python "<SKILL_DIR>/scripts/gate_check.py" --stage coverage --run-dir "<RUN_DIR>
    ```
    Output: `<RUN_DIR>/report_visual.html` (5 editorial themes `paper|swiss|nordic|sepia|mono`,
    icon-only Light/Dark/System switch, simplified SVG overview charts, floating
-   `[E#]` citation previews, filterable evidence ledger, audit trail, and PDF print CSS).
+   `[E#]` citation previews, multi-filter evidence ledger with offline CSV export,
+   audit trail, and PDF print CSS).
 
-### Stage 6 — Source Flywheel (Auto-Nomination)
-Nominate newly discovered S/A-tier domains (and noisy domains to block):
-```bash
-python "<SKILL_DIR>/scripts/registry_cli.py" nominate --run-dir "<RUN_DIR>"
-```
-Present top nominated sources at the end of your response so the user can approve
-promoting them into `resources/sources_registry.yaml` or exporting OPML.
+### Stage 6 — Source Flywheel, Feed Health & Recurring Diff
+- Nominate newly discovered S/A-tier domains (automatically surfacing auto-detected
+  RSS/Atom `discovered_feed_url` links) and noisy domains to block:
+  ```bash
+  python "<SKILL_DIR>/scripts/registry_cli.py" nominate --run-dir "<RUN_DIR>"
+  ```
+- For recurring tracking (`radar` / periodic watch), compare against a prior run
+  to highlight new high-signal entries and score shifts:
+  ```bash
+  python "<SKILL_DIR>/scripts/ledger.py" diff --old "<PREV_RUN_DIR>" --new "<RUN_DIR>" --format md
+  ```
+- Periodically verify liveness of subscribed RSS/Atom feeds:
+  ```bash
+  python "<SKILL_DIR>/scripts/registry_cli.py" health-check
+  ```
 
 ---
 

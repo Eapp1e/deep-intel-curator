@@ -405,6 +405,7 @@ def render_visual_report(
     pack = manifest.get("domain_pack") or detect_domain_pack(manifest.get("topic", ""), "auto")
     effective = load_effective_source_matrix(domain_pack=pack, run_dir=run_dir)
     platforms = effective["platforms"]
+    discovered_platforms = effective.get("discovered_platforms") or {}
 
     md_path = report_path or (run_dir / "report.md")
     md_text = md_path.read_text(encoding="utf-8") if md_path.exists() else ""
@@ -494,22 +495,30 @@ def render_visual_report(
         toc_links.append(f'<a href="#{anchor}" class="{cls}" data-toc="{anchor}">{_esc(heading[:32])}</a>')
 
     ev_rows_html: list[str] = []
+    export_rows_data: list[dict[str, Any]] = []
     sorted_cards = sorted(cards, key=lambda c: (-float(c.get("total_score", 0)), c.get("evidence_id", "")))
     for c in sorted_cards:
-        eid = _esc(c.get("evidence_id", ""))
-        grade = _esc(c.get("grade", "DROP"))
+        eid_raw = str(c.get("evidence_id", ""))
+        eid = _esc(eid_raw)
+        grade_raw = str(c.get("grade", "DROP"))
+        grade = _esc(grade_raw)
         role_raw = str(c.get("source_role", "secondary"))
         role_lbl = _esc(ROLE_LABELS.get(role_raw, role_raw))
-        arch = card_arch.get(c.get("evidence_id", ""), "deep_editorial")
+        arch = card_arch.get(eid_raw, "deep_editorial")
         arch_lbl = _esc(ARCHETYPE_LABELS.get(arch, arch))
-        persp_lbl = _esc(PERSPECTIVE_LABELS.get(c.get("perspective", ""), c.get("perspective", "")))
-        dom = _esc(c.get("domain", ""))
-        title = _esc(c.get("title", "Untitled"))
-        url = _safe_url(c.get("raw_url", ""))
+        persp_raw = str(c.get("perspective", "domain_analysis"))
+        persp_lbl = _esc(PERSPECTIVE_LABELS.get(persp_raw, persp_raw))
+        dom_raw = str(c.get("domain", ""))
+        dom = _esc(dom_raw)
+        title_raw = str(c.get("title", "Untitled"))
+        title = _esc(title_raw)
+        raw_url_val = str(c.get("raw_url", ""))
+        url = _safe_url(raw_url_val)
         tot = float(c.get("total_score", 0))
         rsc = float(c.get("rule_score", 0))
         ssc = float(c.get("semantic_score", 0))
-        pub = _esc(c.get("published_at") or "n.d.")
+        pub_raw = str(c.get("published_at") or "n.d.")
+        pub = _esc(pub_raw)
         ft_txt = "全文" if c.get("fulltext_read") else "摘要"
         inj_badge = '<span class="mark-danger">Prompt-Injection Flagged</span>' if c.get("injection_warning") else ""
         facts_li = "".join(f"<li>{_esc(f)}</li>" for f in (c.get("key_facts") or []))
@@ -521,8 +530,24 @@ def render_visual_report(
             drawer_content = f'<details class="ev-drawer"><summary>引文与局限</summary>{quotes_html}{lim_html}</details>'
         facts_block = f'<ul class="ev-facts">{facts_li}</ul>' if facts_li else ""
 
+        export_rows_data.append({
+            "id": eid_raw,
+            "grade": grade_raw,
+            "total": round(tot, 1),
+            "rule": round(rsc, 1),
+            "sem": round(ssc, 1),
+            "archetype": arch,
+            "perspective": persp_raw,
+            "role": role_raw,
+            "fulltext": bool(c.get("fulltext_read")),
+            "date": pub_raw,
+            "domain": dom_raw,
+            "title": title_raw,
+            "url": raw_url_val if raw_url_val.lower().startswith(("http://", "https://")) else "",
+        })
+
         ev_rows_html.append(f"""
-        <article id="card-{eid}" class="ev-row" data-grade="{grade}" data-arch="{_esc(arch)}" data-total="{tot:.2f}" data-rule="{rsc:.2f}" data-sem="{ssc:.2f}" data-date="{pub}" data-search="{_esc((c.get('title','') + ' ' + c.get('domain','') + ' ' + ' '.join(c.get('key_facts') or [])).lower())}">
+        <article id="card-{eid}" class="ev-row" data-eid="{eid}" data-grade="{grade}" data-arch="{_esc(arch)}" data-persp="{_esc(persp_raw)}" data-total="{tot:.2f}" data-rule="{rsc:.2f}" data-sem="{ssc:.2f}" data-date="{pub}" data-search="{_esc((title_raw + ' ' + dom_raw + ' ' + ' '.join(c.get('key_facts') or [])).lower())}">
           <div class="ev-head">
             <div class="ev-meta-left">
               <span class="g-tag g-{grade.lower()}">{grade}</span>
@@ -543,6 +568,14 @@ def render_visual_report(
           {facts_block}
           {drawer_content}
         </article>""")
+
+    disc_block_html = ""
+    if discovered_platforms:
+        disc_tags = "".join(
+            f'<span class="disc-item mono">{_esc(d)} <em>{_esc(ARCHETYPE_LABELS.get(str(p.get("archetype", "")), ""))}</em></span>'
+            for d, p in sorted(discovered_platforms.items())
+        )
+        disc_block_html = f'<div class="block"><h2 class="block-title">动态寻源 ({len(discovered_platforms)})</h2><div class="disc-list">{disc_tags}</div></div>'
 
     drop_rows_html: list[str] = []
     for d in dropped:
@@ -982,6 +1015,19 @@ def render_visual_report(
   .ev-drawer summary:hover {{ color: var(--ink); }}
   .ev-quote {{ margin: 8px 0; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-strong); color: var(--ink-2); }}
   .ev-lim {{ margin-top: 6px; }}
+  .disc-list {{ display: flex; flex-wrap: wrap; gap: 8px; }}
+  .disc-item {{ font-size: 12px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--radius); color: var(--ink); }}
+  .disc-item em {{ font-style: normal; color: var(--muted); margin-left: 4px; font-family: var(--font-body); }}
+  .ev-count {{ font-size: 12px; color: var(--muted); white-space: nowrap; }}
+  .back-top {{
+    position: fixed; right: 22px; bottom: 24px; z-index: 90;
+    width: 32px; height: 32px; border: 1px solid var(--line-strong); border-radius: 50%;
+    background: var(--bg); color: var(--muted); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    opacity: 0; pointer-events: none; transition: opacity 0.16s, color 0.14s, border-color 0.14s;
+  }}
+  .back-top.visible {{ opacity: 1; pointer-events: auto; }}
+  .back-top:hover {{ color: var(--ink); border-color: var(--ink); }}
 
   @media (max-width: 960px) {{
     .reading-layout {{ grid-template-columns: 1fr; }}
@@ -997,7 +1043,7 @@ def render_visual_report(
     .ctrl-search {{ margin-left: 0; width: 100%; }}
   }}
   @media print {{
-    .topbar, .progress-line, .toc-rail, .toolbar, .cite-popover {{ display: none !important; }}
+    .topbar, .progress-line, .toc-rail, .toolbar, .cite-popover, .back-top {{ display: none !important; }}
     .view {{ display: block !important; margin-bottom: 24px; }}
     .reading-layout {{ display: block; }}
     .page {{ max-width: none; padding: 0; }}
@@ -1095,6 +1141,7 @@ def render_visual_report(
       <h2 class="block-title">高分拆解 (Top 12)</h2>
       {bars_svg}
     </div>
+    {disc_block_html}
   </section>
 
   <section id="view-ledger" class="view">
@@ -1113,6 +1160,14 @@ def render_visual_report(
         <option value="deep_editorial">深度专栏</option>
         <option value="community_practitioner">讨论社区</option>
       </select>
+      <select id="persp-filter" class="ctrl" onchange="applyFilters()" aria-label="视角筛选">
+        <option value="ALL">全部视角</option>
+        <option value="primary_official">一手官方</option>
+        <option value="domain_analysis">垂直深度</option>
+        <option value="community_feedback">社区体感</option>
+        <option value="data_benchmarks">量化数据</option>
+        <option value="counterevidence">反面质疑</option>
+      </select>
       <select id="sort-by" class="ctrl" onchange="sortCards()" aria-label="排序方式">
         <option value="total">按总分</option>
         <option value="sem">按精读分</option>
@@ -1120,6 +1175,10 @@ def render_visual_report(
         <option value="date">按日期</option>
       </select>
       <input type="search" id="ev-search" class="ctrl ctrl-search" placeholder="筛选..." oninput="applyFilters()"/>
+      <span id="ev-count" class="ev-count mono">{len(cards)}/{len(cards)}</span>
+      <button class="icon-solo" title="导出 CSV" aria-label="导出当前信源 CSV" onclick="exportCsv()">
+        <svg class="icon-svg" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      </button>
     </div>
     <div id="ev-list">
       {"".join(ev_rows_html) or '<p class="muted">暂无证据记录。</p>'}
@@ -1148,8 +1207,13 @@ def render_visual_report(
   </section>
 </main>
 
+<button id="back-top" class="back-top" title="回到顶部" aria-label="回到顶部" onclick="window.scrollTo({{top:0,behavior:'smooth'}})">
+  <svg class="icon-svg" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg>
+</button>
+
 <script>
   const CITE_DATA = {_safe_json_for_script(cite_preview_data)};
+  const EXPORT_DATA = {_safe_json_for_script(export_rows_data)};
   const MEDIA_DARK = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   let activeGrade = 'ALL';
 
@@ -1217,6 +1281,7 @@ def render_visual_report(
       activeGrade = 'ALL';
       document.querySelectorAll('.f-btn').forEach((b, i) => b.classList.toggle('active', i === 0));
       document.getElementById('arch-filter').value = 'ALL';
+      document.getElementById('persp-filter').value = 'ALL';
       document.getElementById('ev-search').value = '';
       applyFilters();
     }}
@@ -1236,13 +1301,43 @@ def render_visual_report(
 
   function applyFilters() {{
     const arch = document.getElementById('arch-filter').value;
+    const persp = document.getElementById('persp-filter').value;
     const q = (document.getElementById('ev-search').value || '').trim().toLowerCase();
-    document.querySelectorAll('.ev-row').forEach(card => {{
+    const rows = document.querySelectorAll('.ev-row');
+    let shown = 0;
+    rows.forEach(card => {{
       const okG = (activeGrade === 'ALL') || (card.dataset.grade === activeGrade);
       const okA = (arch === 'ALL') || (card.dataset.arch === arch);
+      const okP = (persp === 'ALL') || (card.dataset.persp === persp);
       const okQ = !q || (card.dataset.search || '').includes(q);
-      card.style.display = (okG && okA && okQ) ? '' : 'none';
+      const vis = okG && okA && okP && okQ;
+      card.style.display = vis ? '' : 'none';
+      if (vis) shown++;
     }});
+    const cntEl = document.getElementById('ev-count');
+    if (cntEl) cntEl.textContent = shown + '/' + rows.length;
+  }}
+
+  function exportCsv() {{
+    const visibleIds = new Set(
+      Array.from(document.querySelectorAll('.ev-row'))
+        .filter(el => el.style.display !== 'none')
+        .map(el => el.dataset.eid)
+    );
+    const cols = ['id', 'grade', 'total', 'rule', 'sem', 'archetype', 'perspective', 'role', 'fulltext', 'date', 'domain', 'title', 'url'];
+    const escCsv = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const lines = [cols.join(',')];
+    EXPORT_DATA.filter(r => visibleIds.has(r.id)).forEach(r => {{
+      lines.push(cols.map(k => escCsv(r[k])).join(','));
+    }});
+    const blob = new Blob(['\\uFEFF' + lines.join('\\r\\n')], {{ type: 'text/csv;charset=utf-8;' }});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'evidence_ledger.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }}
 
   function sortCards() {{
@@ -1261,6 +1356,8 @@ def render_visual_report(
     const max = h.scrollHeight - h.clientHeight;
     const pct = max > 0 ? Math.min(100, Math.max(0, (h.scrollTop / max) * 100)) : 0;
     document.getElementById('read-progress').style.width = pct + '%';
+    const bt = document.getElementById('back-top');
+    if (bt) bt.classList.toggle('visible', window.scrollY > 420);
   }}, {{ passive: true }});
 
   (function initTocSpy() {{

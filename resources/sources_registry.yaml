@@ -108,13 +108,21 @@ sources:
     tier: "S"
     tags: ["systems", "infra", "ai", "official"]
 
-  - name: "Netflix TechBlog"
-    url: "https://netflixtechblog.com/"
-    feed_url: "https://netflixtechblog.com/feed"
+  - name: "AWS Architecture Blog"
+    url: "https://aws.amazon.com/blogs/architecture/"
+    feed_url: "https://aws.amazon.com/blogs/architecture/feed/"
     category: "engineering"
     lang: "en"
-    tier: "A"
-    tags: ["distributed-systems", "architecture", "official"]
+    tier: "S"
+    tags: ["distributed-systems", "architecture", "cloud", "official"]
+
+  - name: "The GitHub Blog"
+    url: "https://github.blog/"
+    feed_url: "https://github.blog/feed/"
+    category: "engineering"
+    lang: "en"
+    tier: "S"
+    tags: ["engineering", "open-source", "developer", "official"]
 
   - name: "Pragmatic Engineer"
     url: "https://newsletter.pragmaticengineer.com/"
@@ -165,14 +173,6 @@ sources:
     tier: "A"
     tags: ["productivity", "tools", "digital-life", "zh"]
 
-  - name: "酷壳 (CoolShell)"
-    url: "https://coolshell.cn/"
-    feed_url: "https://coolshell.cn/feed"
-    category: "engineering"
-    lang: "zh"
-    tier: "A"
-    tags: ["systems", "architecture", "classic", "zh"]
-
   # --- Tech Journalism, Business & Global News ---
   - name: "Ars Technica"
     url: "https://arstechnica.com/"
@@ -213,6 +213,30 @@ sources:
     lang: "zh"
     tier: "A"
     tags: ["global", "news", "zh"]
+
+  - name: "The Guardian World"
+    url: "https://www.theguardian.com/world"
+    feed_url: "https://www.theguardian.com/world/rss"
+    category: "news"
+    lang: "en"
+    tier: "A"
+    tags: ["global", "news", "policy", "investigation"]
+
+  - name: "The Economist Finance & Economics"
+    url: "https://www.economist.com/finance-and-economics"
+    feed_url: "https://www.economist.com/finance-and-economics/rss.xml"
+    category: "business"
+    lang: "en"
+    tier: "A"
+    tags: ["finance", "macro", "economics", "business"]
+
+  - name: "ScienceDaily Health & Medicine"
+    url: "https://www.sciencedaily.com/news/health_medicine/"
+    feed_url: "https://www.sciencedaily.com/rss/health_medicine.xml"
+    category: "science"
+    lang: "en"
+    tier: "A"
+    tags: ["medicine", "health", "clinical", "science"]
 
   # --- Security & Science ---
   - name: "Krebs on Security"

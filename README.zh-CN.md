@@ -130,28 +130,32 @@ python scripts/ledger.py init --topic "AI Agent 记忆架构" --mode deep-dive -
 # 2. 注册 5 维正交检索矩阵（缺少必需视角将拒绝执行）
 python scripts/ledger.py plan --run-dir runs/<run_id> --file examples/sample_plan.json
 
-# 3. 零 Key 多源并发采集（HN / arXiv / GitHub / Reddit / V2EX / 掘金 / RSS）
-python scripts/harvester.py harvest --query "AI agent memory" --channels default --limit 10 --run-dir runs/<run_id>
+# 3. 中英双语单次并发采集（自动按领域包路由，支持 --zh-query 分流中文社区与 RSS）
+python scripts/harvester.py harvest --query "AI agent memory" --zh-query "AI 智能体记忆" --days 30 --limit 10 --run-dir runs/<run_id>
 
-# 4. 确定性规则打分 + 黑名单剔除 + 中英文混合去重 + RRF 融合 + 多样性 Top-K 选池
+# 4. 七维分意图打分 + 黑名单剔除 + 去重 + RRF 选池 + Gate 1 广度硬门禁
 python scripts/scorer.py score --run-dir runs/<run_id>
+python scripts/gate_check.py --stage breadth --run-dir runs/<run_id>
 
-# 5. 分级正文 Markdown 抽取与防注入扫描
+# 5. SSRF 防护正文抽取 + 自动探测 RSS/发布日期 + 防隐蔽注入隔离
 python scripts/fetcher.py fetch --run-dir runs/<run_id>
 
-# 6. 录入第二段精读证据卡并运行覆盖度硬门禁
+# 6. 录入第二段精读证据卡并运行 Gate 2 覆盖度硬门禁
 python scripts/ledger.py add-evidence --run-dir runs/<run_id> --file examples/sample_evidence_cards.json
 python scripts/gate_check.py --stage coverage --run-dir runs/<run_id>
 
-# 7. 导出信源评分透明表并运行终稿引用审计门禁
+# 7. 导出信源透明表与视角分组整合简报，运行 Gate 3 终稿审计硬门禁
 python scripts/ledger.py export-bib --run-dir runs/<run_id> --out runs/<run_id>/bib_appendix.md
+python scripts/ledger.py export-brief --run-dir runs/<run_id> --out runs/<run_id>/synthesis_brief.md
 python scripts/gate_check.py --stage report --run-dir runs/<run_id> --report runs/<run_id>/report.md
 
-# 8. （可选）一键生成零 CDN 依赖的交互式专业可视化 HTML 报告（支持明暗切换与导出 PDF）
-python scripts/visualizer.py render --run-dir runs/<run_id>
+# 8. （可选）一键生成极简 5 主题可视化 HTML 报告（支持离线 CSV 导出、图标明暗切换与 PDF 打印）
+python scripts/visualizer.py render --run-dir runs/<run_id> --style paper --theme system
 
-# 9. 提名本次新发现的高分域名并导出 OPML 2.0（可导入 Folo / Inoreader 等阅读器）
+# 9. 自动提名高分域名（附探测到的 RSS 链接）、订阅源存活巡检、跨轮次增量对比与导出 OPML 2.0
 python scripts/registry_cli.py nominate --run-dir runs/<run_id>
+python scripts/registry_cli.py health-check
+python scripts/ledger.py diff --old runs/<prev_run_id> --new runs/<run_id> --format md
 python scripts/registry_cli.py export-opml --out curated_sources.opml
 ```
 

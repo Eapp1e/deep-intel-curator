@@ -130,28 +130,32 @@ python scripts/ledger.py init --topic "AI Agent Memory" --mode deep-dive --out-d
 # 2. Register 5-perspective query matrix (rejects missing perspectives)
 python scripts/ledger.py plan --run-dir runs/<run_id> --file examples/sample_plan.json
 
-# 3. Harvest zero-key vertical sources (HN, arXiv, GitHub, Reddit, V2EX, Juejin, RSS)
-python scripts/harvester.py harvest --query "AI agent memory" --channels default --limit 10 --run-dir runs/<run_id>
+# 3. Harvest bilingual vertical sources in one concurrent call (auto-adapts to domain pack)
+python scripts/harvester.py harvest --query "AI agent memory" --zh-query "AI 智能体记忆" --days 30 --limit 10 --run-dir runs/<run_id>
 
-# 4. Deterministic rule score + blacklist + CJK/EN near-duplicate clustering + RRF + Top-K
+# 4. Deterministic 7-factor rule score + dedup + RRF + Top-K + Gate 1 (Breadth Gate)
 python scripts/scorer.py score --run-dir runs/<run_id>
+python scripts/gate_check.py --stage breadth --run-dir runs/<run_id>
 
-# 5. Extract clean fulltext Markdown + prompt-injection scan
+# 5. Extract clean fulltext Markdown + RSS/date auto-discovery + SSRF/injection defense
 python scripts/fetcher.py fetch --run-dir runs/<run_id>
 
-# 6. Log Stage 3b graded evidence cards & run coverage hard gate
+# 6. Log Stage 3b graded evidence cards & run Gate 2 (Coverage Gate)
 python scripts/ledger.py add-evidence --run-dir runs/<run_id> --file examples/sample_evidence_cards.json
 python scripts/gate_check.py --stage coverage --run-dir runs/<run_id>
 
-# 7. Export verified bibliography & run final report hard gate
+# 7. Export bibliography + synthesis brief & run Gate 3 (Report Audit Gate)
 python scripts/ledger.py export-bib --run-dir runs/<run_id> --out runs/<run_id>/bib_appendix.md
+python scripts/ledger.py export-brief --run-dir runs/<run_id> --out runs/<run_id>/synthesis_brief.md
 python scripts/gate_check.py --stage report --run-dir runs/<run_id> --report runs/<run_id>/report.md
 
-# 8. (Optional) Generate a standalone interactive visual HTML report (zero-CDN, print-to-PDF ready)
-python scripts/visualizer.py render --run-dir runs/<run_id>
+# 8. (Optional) Generate minimalist 5-theme visual HTML report (offline CSV export & PDF print ready)
+python scripts/visualizer.py render --run-dir runs/<run_id> --style paper --theme system
 
-# 9. Nominate high-scoring new domains & export OPML 2.0 (Folo / Inoreader / RSSHub)
+# 9. Nominate new domains (with auto-detected RSS feeds), health-check feeds, diff runs & export OPML 2.0
 python scripts/registry_cli.py nominate --run-dir runs/<run_id>
+python scripts/registry_cli.py health-check
+python scripts/ledger.py diff --old runs/<prev_run_id> --new runs/<run_id> --format md
 python scripts/registry_cli.py export-opml --out curated_sources.opml
 ```
 

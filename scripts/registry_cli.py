@@ -17,11 +17,16 @@ CLI subcommands:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
+import time
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+import requests
 
 from _common import (
     ARCHETYPES,
@@ -34,10 +39,12 @@ from _common import (
     load_effective_source_matrix,
     load_yaml,
     now_utc_iso,
+    parse_date_utc,
     read_json,
     read_jsonl,
     save_yaml,
 )
+from harvester import HEADERS as HARVESTER_HEADERS, _parse_feed_xml
 from scorer import compute_platform_index, resolve_factor_weights
 
 ensure_utf8_stdio()
@@ -86,6 +93,59 @@ def cmd_packs(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_health_check(args: argparse.Namespace) -> int:
+    """Live-probe RSS/Atom feeds in sources_registry.yaml to detect broken or stale feeds."""
+    reg = _load_registry(Path(args.registry))
+    sources = [s for s in reg["sources"] if s.get("feed_url")]
+    if args.category:
+        cat_l = args.category.lower()
+        sources = [s for s in sources if cat_l in str(s.get("category", "")).lower()]
+
+    now = datetime.now(timezone.utc)
+    stale_days = int(args.stale_days)
+
+    def _probe(src: dict[str, Any]) -> dict[str, Any]:
+        t0 = time.time()
+        f_url = str(src.get("feed_url", "")).strip()
+        try:
+            r = requests.get(f_url, headers=HARVESTER_HEADERS, timeout=args.timeout)
+            ms = int((time.time() - t0) * 1000)
+            if r.status_code >= 400:
+                return {"name": src.get("name"), "feed_url": f_url, "status": "broken", "http": r.status_code, "items": 0, "latest": "", "latency_ms": ms, "error": f"HTTP {r.status_code}"}
+            r.encoding = r.apparent_encoding or "utf-8"
+            items = _parse_feed_xml(r.text, src.get("name", ""), src.get("lang", "en"))
+            if not items:
+                return {"name": src.get("name"), "feed_url": f_url, "status": "empty", "http": r.status_code, "items": 0, "latest": "", "latency_ms": ms, "error": "Parsed 0 entries"}
+            latest = max((it.get("published_at") or "" for it in items), default="")
+            status = "alive"
+            if latest and stale_days > 0:
+                dt = parse_date_utc(latest)
+                if dt and (now - dt).days > stale_days:
+                    status = "stale"
+            return {"name": src.get("name"), "feed_url": f_url, "status": status, "http": r.status_code, "items": len(items), "latest": latest, "latency_ms": ms, "error": ""}
+        except Exception as exc:
+            ms = int((time.time() - t0) * 1000)
+            return {"name": src.get("name"), "feed_url": f_url, "status": "broken", "http": 0, "items": 0, "latest": "", "latency_ms": ms, "error": str(exc)[:100]}
+
+    results: list[dict[str, Any]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(10, max(1, len(sources)))) as pool:
+        results = list(pool.map(_probe, sources))
+
+    alive = sum(1 for r in results if r["status"] == "alive")
+    stale = sum(1 for r in results if r["status"] == "stale")
+    broken = [r for r in results if r["status"] in {"broken", "empty"}]
+    print(json.dumps({
+        "status": "ok" if not broken else "degraded",
+        "total_checked": len(results),
+        "alive": alive,
+        "stale": stale,
+        "broken_or_empty": len(broken),
+        "broken_details": broken,
+        "results": results,
+    }, ensure_ascii=False, indent=2))
+    return 0 if not broken else 1
+
+
 def cmd_list(args: argparse.Namespace) -> int:
     reg = _load_registry(Path(args.registry))
     sources = reg["sources"]
@@ -111,8 +171,19 @@ def cmd_list(args: argparse.Namespace) -> int:
 def cmd_nominate(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve()
     cards = read_jsonl(run_dir / "evidence_cards.jsonl")
+    fetch_meta = read_json(run_dir / "fetch_manifest.json", {}) or {}
     reg = _load_registry(Path(args.registry))
     tiers = load_yaml(Path(args.domain_tiers), {}) or {}
+
+    feeds_by_domain: dict[str, str] = {}
+    if isinstance(fetch_meta, dict):
+        for entry in fetch_meta.values():
+            if not isinstance(entry, dict):
+                continue
+            fdom = str(entry.get("domain") or "").lower()
+            flist = entry.get("discovered_feeds") or []
+            if fdom and flist and fdom not in feeds_by_domain:
+                feeds_by_domain[fdom] = str(flist[0])
 
     existing_domains = {
         extract_domain(s.get("url") or s.get("feed_url") or "")
@@ -146,6 +217,7 @@ def cmd_nominate(args: argparse.Namespace) -> int:
                 "domain": dom,
                 "sample_url": best.get("raw_url", ""),
                 "sample_title": best.get("title", ""),
+                "discovered_feed_url": feeds_by_domain.get(dom, ""),
                 "suggested_tier": "S" if has_s else "A",
                 "avg_score": avg_score,
                 "appearances": len(dcards),
@@ -633,6 +705,12 @@ def build_parser() -> argparse.ArgumentParser:
     pbp.add_argument("--run-dir", help="Run directory containing discovered_sources.json and run_manifest.json")
     pbp.add_argument("--out", help="Write query matrix JSON directly to file (consumable by ledger.py plan)")
     pbp.set_defaults(func=cmd_breadth_plan)
+
+    phc = sub.add_parser("health-check", help="Live-probe all RSS/Atom feeds in sources_registry.yaml for liveness & freshness")
+    phc.add_argument("--category", help="Optional category filter")
+    phc.add_argument("--timeout", type=int, default=10)
+    phc.add_argument("--stale-days", type=int, default=365, help="Flag feeds older than N days as stale")
+    phc.set_defaults(func=cmd_health_check)
 
     pl = sub.add_parser("list", help="List registered sources")
     pl.add_argument("--category")

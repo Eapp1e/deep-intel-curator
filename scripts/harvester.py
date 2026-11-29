@@ -59,6 +59,11 @@ HEADERS = {
 }
 
 ATOM_NS = "{http://www.w3.org/2005/Atom}"
+RSS1_NS = "{http://purl.org/rss/1.0/}"
+DC_NS = "{http://purl.org/dc/elements/1.1/}"
+PRISM_NS = "{http://prismstandard.org/namespaces/basic/2.0/}"
+CONTENT_NS = "{http://purl.org/rss/1.0/modules/content/}"
+URL_DATE_RE = re.compile(r"/(20\d{2})[-/](\d{2})[-/](\d{2})(?:/|$)")
 
 
 def _clean_text(raw: Any, limit: int = 500) -> str:
@@ -492,6 +497,16 @@ def harvest_devto(query: str, limit: int = 8, days: int | None = None) -> tuple[
 # Built-in Zero-Dependency RSS/Atom Reader (uses feedparser if installed)
 # ---------------------------------------------------------------------------
 
+def _extract_date_or_url_fallback(pub_raw: str, link: str) -> str:
+    dt = parse_date_utc(pub_raw)
+    if dt:
+        return dt.strftime("%Y-%m-%d")
+    m = URL_DATE_RE.search(link or "")
+    if m:
+        return f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+    return ""
+
+
 def _parse_feed_xml(xml_text: str, source_name: str, default_lang: str) -> list[dict[str, Any]]:
     try:
         import feedparser  # type: ignore
@@ -499,18 +514,17 @@ def _parse_feed_xml(xml_text: str, source_name: str, default_lang: str) -> list[
         parsed = feedparser.parse(xml_text)
         out: list[dict[str, Any]] = []
         for idx, e in enumerate(parsed.entries, 1):
-            link = getattr(e, "link", "") or ""
+            link = (getattr(e, "link", "") or "").strip()
             title = _clean_text(getattr(e, "title", ""), 240)
             summary = _clean_text(getattr(e, "summary", "") or getattr(e, "description", ""), 500)
-            pub_raw = getattr(e, "published", "") or getattr(e, "updated", "")
-            dt = parse_date_utc(pub_raw)
+            pub_raw = getattr(e, "published", "") or getattr(e, "updated", "") or getattr(e, "date", "")
             if title and link:
                 out.append({
                     "title": title,
-                    "url": link.strip(),
+                    "url": link,
                     "snippet": summary,
                     "publisher": source_name,
-                    "published_at": dt.strftime("%Y-%m-%d") if dt else "",
+                    "published_at": _extract_date_or_url_fallback(pub_raw, link),
                     "lang": default_lang,
                     "channel": "rss",
                     "perspective": "domain_analysis",
@@ -521,7 +535,7 @@ def _parse_feed_xml(xml_text: str, source_name: str, default_lang: str) -> list[
     except ImportError:
         pass
 
-    # Pure stdlib ElementTree fallback for RSS 2.0 + Atom
+    # Pure stdlib ElementTree parser supporting RSS 2.0 + RSS 1.0 (RDF) + Atom
     out = []
     try:
         root = ET.fromstring(xml_text)
@@ -534,16 +548,54 @@ def _parse_feed_xml(xml_text: str, source_name: str, default_lang: str) -> list[
         for idx, node in enumerate(rss_items, 1):
             title = _clean_text(node.findtext("title"), 240)
             link = (node.findtext("link") or "").strip()
-            desc = _clean_text(node.findtext("description"), 500)
-            pub_raw = node.findtext("pubDate") or node.findtext("{http://purl.org/dc/elements/1.1/}date") or ""
-            dt = parse_date_utc(pub_raw)
+            desc = _clean_text(
+                node.findtext("description") or node.findtext(f"{CONTENT_NS}encoded"),
+                500,
+            )
+            pub_raw = (
+                node.findtext("pubDate")
+                or node.findtext(f"{DC_NS}date")
+                or node.findtext("published")
+                or node.findtext("updated")
+                or ""
+            )
             if title and link:
                 out.append({
                     "title": title,
                     "url": link,
                     "snippet": desc,
                     "publisher": source_name,
-                    "published_at": dt.strftime("%Y-%m-%d") if dt else "",
+                    "published_at": _extract_date_or_url_fallback(pub_raw, link),
+                    "lang": default_lang,
+                    "channel": "rss",
+                    "perspective": "domain_analysis",
+                    "rank": idx,
+                    "engagement": {},
+                })
+        return out
+
+    # RSS 1.0 / RDF <item xmlns="http://purl.org/rss/1.0/"> (Nature, academic journals)
+    rdf_items = root.findall(f".//{RSS1_NS}item")
+    if rdf_items:
+        for idx, node in enumerate(rdf_items, 1):
+            title = _clean_text(node.findtext(f"{RSS1_NS}title"), 240)
+            link = (node.findtext(f"{RSS1_NS}link") or node.attrib.get("{http://www.w3.org/1999/02/22-rdf-syntax-ns#}about") or "").strip()
+            desc = _clean_text(
+                node.findtext(f"{RSS1_NS}description") or node.findtext(f"{CONTENT_NS}encoded"),
+                500,
+            )
+            pub_raw = (
+                node.findtext(f"{DC_NS}date")
+                or node.findtext(f"{PRISM_NS}publicationDate")
+                or ""
+            )
+            if title and link:
+                out.append({
+                    "title": title,
+                    "url": link,
+                    "snippet": desc,
+                    "publisher": source_name,
+                    "published_at": _extract_date_or_url_fallback(pub_raw, link),
                     "lang": default_lang,
                     "channel": "rss",
                     "perspective": "domain_analysis",
@@ -565,14 +617,13 @@ def _parse_feed_xml(xml_text: str, source_name: str, default_lang: str) -> list[
                 link = href
         desc = _clean_text(entry.findtext(f"{ATOM_NS}summary") or entry.findtext(f"{ATOM_NS}content"), 500)
         pub_raw = entry.findtext(f"{ATOM_NS}published") or entry.findtext(f"{ATOM_NS}updated") or ""
-        dt = parse_date_utc(pub_raw)
         if title and link:
             out.append({
                 "title": title,
                 "url": link.strip(),
                 "snippet": desc,
                 "publisher": source_name,
-                "published_at": dt.strftime("%Y-%m-%d") if dt else "",
+                "published_at": _extract_date_or_url_fallback(pub_raw, link),
                 "lang": default_lang,
                 "channel": "rss",
                 "perspective": "domain_analysis",
@@ -597,6 +648,7 @@ def harvest_rss_registry(
     limit: int = 20,
     days: int | None = None,
     *,
+    zh_query: str | None = None,
     category: str | None = None,
     domain_pack: str = "universal",
     discovered_platforms: dict[str, dict[str, Any]] | None = None,
@@ -628,7 +680,6 @@ def harvest_rss_registry(
             or any(cat_l in str(t).lower() for t in (s.get("tags") or []))
         ]
     elif domain_pack == "universal":
-        # Prevent tech-only RSS feeds from polluting non-tech universal runs
         sources = [
             s for s in sources
             if str(s.get("category", "")).lower() not in TECH_ONLY_RSS_CATEGORIES
@@ -638,10 +689,14 @@ def harvest_rss_registry(
     if not sources:
         return [], "empty"
 
-    raw_terms = [t.lower() for t in re.findall(r"[a-zA-Z0-9\u4e00-\u9fff]{2,}", query)]
-    meaningful_terms = [t for t in raw_terms if t not in RSS_GENERIC_STOPWORDS and not re.fullmatch(r"20\d{2}", t)]
-    terms = meaningful_terms or raw_terms
-    min_hits = 2 if len(terms) >= 4 else 1
+    def _extract_terms(q_str: str) -> tuple[list[str], int]:
+        raw_t = [t.lower() for t in re.findall(r"[a-zA-Z0-9\u4e00-\u9fff]{2,}", q_str or "")]
+        meaningful = [t for t in raw_t if t not in RSS_GENERIC_STOPWORDS and not re.fullmatch(r"20\d{2}", t)]
+        final_t = meaningful or raw_t
+        return final_t, (2 if len(final_t) >= 4 else 1)
+
+    en_terms, en_min_hits = _extract_terms(query)
+    zh_terms, zh_min_hits = _extract_terms(f"{zh_query or ''} {query}".strip()) if zh_query else (en_terms, en_min_hits)
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)) if days else None
 
     def _fetch_one(src: dict[str, Any]) -> list[dict[str, Any]]:
@@ -652,16 +707,17 @@ def harvest_rss_registry(
             parsed = _parse_feed_xml(resp.text, src.get("name", "RSS"), src.get("lang", "en"))
         except Exception:
             return []
+        use_terms, use_min = (zh_terms, zh_min_hits) if str(src.get("lang", "")).lower() == "zh" else (en_terms, en_min_hits)
         matched: list[dict[str, Any]] = []
         for item in parsed[:15]:
             if cutoff and item.get("published_at"):
                 dt = parse_date_utc(item["published_at"])
                 if dt and dt < cutoff:
                     continue
-            if keyword_filter and terms:
+            if keyword_filter and use_terms:
                 blob = f"{item['title']} {item['snippet']}".lower()
-                hit_cnt = sum(1 for t in terms if t in blob)
-                if hit_cnt < min_hits:
+                hit_cnt = sum(1 for t in use_terms if t in blob)
+                if hit_cnt < use_min:
                     continue
             if src.get("tier") == "S":
                 item["perspective"] = "primary_official"
@@ -857,14 +913,17 @@ def cmd_harvest(args: argparse.Namespace) -> int:
     recommended_site_queries: list[str] = []
 
     bundle = intent_bundles.get(effective_intent) or intent_bundles.get("general") or {}
+    zh_q = (args.zh_query or "").strip() or args.query
     if args.channels == "default":
         default_ch = ["rss"] if matrix["active_domain_pack"] == "universal" else DEFAULT_CHANNELS
         channels = [c for c in (bundle.get("channel_a") or default_ch) if c in COLLECTORS]
-        for dom in list(discovered_platforms.keys())[:6]:
-            recommended_site_queries.append(f"site:{dom} {args.query}")
-        for lang_sites in (bundle.get("channel_b_sites") or {}).values():
+        for dom, prof in list(discovered_platforms.items())[:6]:
+            q_for_dom = zh_q if str(prof.get("lang", "")).lower() == "zh" else args.query
+            recommended_site_queries.append(f"site:{dom} {q_for_dom}")
+        for lang_key, lang_sites in (bundle.get("channel_b_sites") or {}).items():
+            q_for_lang = zh_q if lang_key == "zh" else args.query
             for site_expr in lang_sites:
-                q_str = f"{site_expr} {args.query}"
+                q_str = f"{site_expr} {q_for_lang}"
                 if q_str not in recommended_site_queries:
                     recommended_site_queries.append(q_str)
     else:
@@ -895,6 +954,7 @@ def cmd_harvest(args: argparse.Namespace) -> int:
                 args.query,
                 limit=args.limit,
                 days=args.days,
+                zh_query=args.zh_query,
                 category=args.category,
                 domain_pack=matrix["active_domain_pack"],
                 discovered_platforms=discovered_platforms,
@@ -902,7 +962,8 @@ def cmd_harvest(args: argparse.Namespace) -> int:
                 keyword_filter=not args.no_rss_filter,
             )
         else:
-            items, status = COLLECTORS[ch](args.query, limit=args.limit, days=args.days)
+            ch_query = zh_q if ch in {"v2ex", "juejin"} else args.query
+            items, status = COLLECTORS[ch](ch_query, limit=args.limit, days=args.days)
         if args.perspective:
             for it in items:
                 it["perspective"] = args.perspective
@@ -994,7 +1055,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     ph = sub.add_parser("harvest", help="Harvest items across channels for a query")
-    ph.add_argument("--query", required=True)
+    ph.add_argument("--query", required=True, help="Primary/English query string")
+    ph.add_argument("--zh-query", help="Optional Chinese query routed automatically to V2EX, Juejin, zh RSS, and zh site sweeps")
     ph.add_argument(
         "--channels",
         default="default",

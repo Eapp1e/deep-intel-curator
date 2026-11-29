@@ -2,13 +2,16 @@
 """Deterministic Research Ledger & Run State Manager.
 
 CLI subcommands:
-  init            Initialize a new run directory with temporal anchor & thresholds
-  plan            Register Stage 1 orthogonal query matrix (rejects missing perspectives)
-  add-hop         Record a retrieval or verification hop
-  ingest          Ingest raw candidate items (JSON/JSONL/stdin) with canonical merge
-  add-evidence    Record LLM-graded Stage 3b Evidence Card & compute final S/A/B/DROP grade
-  status          Print compact machine-readable run progress & next suggested action
-  export-bib      Export formatted Markdown bibliography & transparent scoring table
+  init              Initialize a new run directory with temporal anchor & thresholds
+  register-sources  Register dynamically discovered domain authorities for this run
+  plan              Register Stage 1 orthogonal query matrix (rejects missing perspectives)
+  add-hop           Record a retrieval or verification hop
+  ingest            Ingest raw candidate items (JSON/JSONL/stdin) with canonical merge
+  add-evidence      Record LLM-graded Stage 3b Evidence Card & compute final S/A/B/DROP grade
+  status            Print compact machine-readable run progress & next suggested action
+  export-bib        Export formatted Markdown bibliography & transparent scoring table
+  export-brief      Export perspective-grouped synthesis brief & red-team tensions checklist
+  diff              Compare two research runs to surface new signals, score shifts & new domains
 """
 from __future__ import annotations
 
@@ -590,7 +593,12 @@ def cmd_add_evidence(args: argparse.Namespace) -> int:
             "domain": extract_domain(final_url),
             "source_family": extract_source_family(final_url, item.get("publisher") or base_cand.get("publisher")),
             "title": str(item.get("title") or base_cand.get("title") or "Untitled").strip(),
-            "published_at": str(item.get("published_at") or base_cand.get("published_at") or "").strip(),
+            "published_at": str(
+                item.get("published_at")
+                or base_cand.get("published_at")
+                or f_entry.get("published_at_detected")
+                or ""
+            ).strip(),
             "perspective": perspective,
             "source_role": source_role,
             "fulltext_read": fulltext_read,
@@ -674,7 +682,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     disc = read_json(run_dir / "discovered_sources.json", {"sources": []}) or {"sources": []}
     disc_cnt = len(disc.get("sources") or [])
-    domain_pack = manifest.get("domain_pack", "universal")
+    domain_pack = manifest.get("domain_pack") or detect_domain_pack(manifest.get("topic", ""), "auto")
 
     if domain_pack == "universal" and disc_cnt < 4 and not matrix.get("queries"):
         next_step = "Run Stage 1a: `registry_cli.py discover-plan`, search domain authorities, then `ledger.py register-sources`."
@@ -780,6 +788,184 @@ def cmd_export_bib(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---------------------------------------------------------------------------
+# export-brief (Token-Efficient Synthesis Brief & Red-Team Checklist)
+# ---------------------------------------------------------------------------
+
+def cmd_export_brief(args: argparse.Namespace) -> int:
+    run_dir = Path(args.run_dir).expanduser().resolve()
+    manifest = _load_manifest(run_dir)
+    cards = read_jsonl(run_dir / "evidence_cards.jsonl")
+    kept = [c for c in cards if c.get("grade") != "DROP"]
+    kept.sort(key=lambda c: (-float(c.get("total_score", 0)), c["evidence_id"]))
+
+    s_cards = [c for c in kept if c.get("grade") == "S"]
+    counter_cards = [c for c in kept if c.get("source_role") == "counterevidence" or c.get("perspective") == "counterevidence"]
+    inj_cards = [c for c in kept if c.get("injection_warning")]
+    families = {c.get("source_family") or c.get("domain", "") for c in kept if c.get("domain")}
+
+    active_pack = manifest.get("domain_pack") or detect_domain_pack(manifest.get("topic", ""), "auto")
+    lines = [
+        f"# Synthesis Brief — {manifest.get('topic', run_dir.name)}",
+        "",
+        f"- Mode: `{manifest.get('mode')}` | Domain Pack: `{active_pack}` | Anchor: `{manifest.get('anchor_date')}`",
+        f"- Valid Evidence: **{len(kept)}** (S: {len(s_cards)}, A: {sum(1 for c in kept if c.get('grade') == 'A')}, B: {sum(1 for c in kept if c.get('grade') == 'B')}) | Independent Families: **{len(families)}** | Counterevidence: **{len(counter_cards)}**",
+        "",
+    ]
+
+    if inj_cards:
+        lines.append("## Untrusted-Source Prompt-Injection Alerts (MUST Disclose in Report)")
+        for c in inj_cards:
+            lines.append(f"- **[{c['evidence_id']}]** `{c.get('domain')}` — {c.get('title')} (hits: `{c.get('injection_hits')}`)")
+        lines.append("")
+
+    if s_cards:
+        lines.append("## S-Tier Core Pillars (Ensure All Are Grounded in Report Body)")
+        for c in s_cards:
+            lines.append(f"- **[{c['evidence_id']}]** ({c['total_score']:.1f}, `{c.get('domain')}`, {c.get('published_at') or 'n.d.'}) {c.get('title')}")
+            for fact in (c.get("key_facts") or [])[:3]:
+                lines.append(f"  - Fact: {fact}")
+            for q in (c.get("quotes") or [])[:1]:
+                lines.append(f"  - Quote: \"{q}\"")
+        lines.append("")
+
+    lines.append("## Evidence Grouped by Orthogonal Perspective")
+    for persp in PERSPECTIVES:
+        group = [c for c in kept if c.get("perspective") == persp]
+        lines.append(f"### `{persp}` ({len(group)})")
+        if not group:
+            lines.append("- *(none — gap to disclose or fill)*")
+        for c in group:
+            facts_str = " ; ".join((c.get("key_facts") or [])[:2]) or "(no key facts)"
+            lines.append(
+                f"- **[{c['evidence_id']}]** [{c['grade']}/{c['total_score']:.1f}] `{c.get('domain')}` ({c.get('published_at') or 'n.d.'}) — {c.get('title')} :: {facts_str}"
+            )
+        lines.append("")
+
+    lines.append("## Red-Team Tensions & Source Limitations")
+    lim_rows = [c for c in kept if c.get("limitations")]
+    if not counter_cards and not lim_rows:
+        lines.append("- *(no explicit limitations recorded)*")
+    for c in counter_cards:
+        lines.append(f"- **Counterevidence [{c['evidence_id']}]** (`{c.get('domain')}`): {' ; '.join((c.get('key_facts') or [])[:2])}")
+    for c in lim_rows:
+        lines.append(f"- **Limitation [{c['evidence_id']}]** (`{c.get('domain')}`): {c['limitations']}")
+
+    output = "\n".join(lines) + "\n"
+    if args.out:
+        Path(args.out).write_text(output, encoding="utf-8")
+        print(json.dumps({"status": "ok", "valid_cards": len(kept), "out": str(Path(args.out).resolve())}, ensure_ascii=False))
+    else:
+        print(output)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# diff (Cross-Run Intelligence Delta Comparison)
+# ---------------------------------------------------------------------------
+
+def cmd_diff(args: argparse.Namespace) -> int:
+    old_dir = Path(args.old).expanduser().resolve()
+    new_dir = Path(args.new).expanduser().resolve()
+    old_man = _load_manifest(old_dir)
+    new_man = _load_manifest(new_dir)
+
+    def _load_pool(rd: Path) -> list[dict[str, Any]]:
+        cards = [c for c in read_jsonl(rd / "evidence_cards.jsonl") if c.get("grade") != "DROP"]
+        if cards:
+            return cards
+        return [s for s in read_jsonl(rd / "scored_candidates.jsonl") if s.get("selected_for_fetch")]
+
+    old_items = _load_pool(old_dir)
+    new_items = _load_pool(new_dir)
+    old_by_sid = {r["source_id"]: r for r in old_items if r.get("source_id")}
+    new_by_sid = {r["source_id"]: r for r in new_items if r.get("source_id")}
+
+    old_domains = {r.get("domain", "") for r in old_items if r.get("domain")}
+    new_domains = {r.get("domain", "") for r in new_items if r.get("domain")}
+
+    added = [
+        {
+            "source_id": sid,
+            "evidence_id": r.get("evidence_id", ""),
+            "domain": r.get("domain", ""),
+            "title": r.get("title", ""),
+            "score": float(r.get("total_score", r.get("rule_score", 0))),
+            "grade": r.get("grade", ""),
+            "published_at": r.get("published_at", ""),
+            "raw_url": r.get("raw_url", ""),
+        }
+        for sid, r in new_by_sid.items()
+        if sid not in old_by_sid
+    ]
+    added.sort(key=lambda x: (-x["score"], x["domain"]))
+
+    persisting = []
+    for sid, r in new_by_sid.items():
+        if sid in old_by_sid:
+            old_sc = float(old_by_sid[sid].get("total_score", old_by_sid[sid].get("rule_score", 0)))
+            new_sc = float(r.get("total_score", r.get("rule_score", 0)))
+            persisting.append({
+                "source_id": sid,
+                "domain": r.get("domain", ""),
+                "title": r.get("title", ""),
+                "old_score": round(old_sc, 2),
+                "new_score": round(new_sc, 2),
+                "score_delta": round(new_sc - old_sc, 2),
+            })
+    persisting.sort(key=lambda x: (-abs(x["score_delta"]), -x["new_score"]))
+
+    faded = [
+        {
+            "source_id": sid,
+            "domain": r.get("domain", ""),
+            "title": r.get("title", ""),
+            "old_score": float(r.get("total_score", r.get("rule_score", 0))),
+        }
+        for sid, r in old_by_sid.items()
+        if sid not in new_by_sid
+    ]
+
+    payload = {
+        "status": "ok",
+        "old_run": {"run_id": old_man.get("run_id"), "anchor_date": old_man.get("anchor_date"), "count": len(old_items)},
+        "new_run": {"run_id": new_man.get("run_id"), "anchor_date": new_man.get("anchor_date"), "count": len(new_items)},
+        "summary": {
+            "new_signals": len(added),
+            "persisting_signals": len(persisting),
+            "faded_signals": len(faded),
+            "newly_discovered_domains": sorted(new_domains - old_domains),
+        },
+        "new_items": added,
+        "persisting_items": persisting,
+        "faded_items": faded,
+    }
+
+    if args.format == "md":
+        md_lines = [
+            f"# Intelligence Delta: `{old_man.get('anchor_date')}` → `{new_man.get('anchor_date')}`",
+            "",
+            f"- New signals: **{len(added)}** | Persisting: **{len(persisting)}** | Faded: **{len(faded)}**",
+            f"- Newly discovered domains: {', '.join(f'`{d}`' for d in sorted(new_domains - old_domains)) or 'none'}",
+            "",
+            "## New High-Signal Entries",
+        ]
+        for a in added[:20]:
+            md_lines.append(f"- ({a['score']:.1f}) [{a['title']}]({a['raw_url']}) — `{a['domain']}` ({a['published_at'] or 'n.d.'})")
+        if not added:
+            md_lines.append("- *(none)*")
+        out_txt = "\n".join(md_lines) + "\n"
+    else:
+        out_txt = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+
+    if args.out:
+        Path(args.out).write_text(out_txt, encoding="utf-8")
+        print(json.dumps({"status": "ok", "new_signals": len(added), "out": str(Path(args.out).resolve())}, ensure_ascii=False))
+    else:
+        print(out_txt, end="")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ledger.py", description="Deterministic research run state & evidence ledger")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -844,6 +1030,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_bib.add_argument("--run-dir", required=True)
     p_bib.add_argument("--out", help="Write Markdown to file instead of stdout")
     p_bib.set_defaults(func=cmd_export_bib)
+
+    p_br = sub.add_parser("export-brief", help="Export perspective-grouped synthesis brief & red-team tensions checklist")
+    p_br.add_argument("--run-dir", required=True)
+    p_br.add_argument("--out", help="Write Markdown brief to file instead of stdout")
+    p_br.set_defaults(func=cmd_export_brief)
+
+    p_df = sub.add_parser("diff", help="Compare two research runs to identify new signals, score changes & new domains")
+    p_df.add_argument("--old", required=True, help="Baseline/previous run directory")
+    p_df.add_argument("--new", required=True, help="Newer run directory")
+    p_df.add_argument("--format", choices=["json", "md"], default="json")
+    p_df.add_argument("--out", help="Optional output file path")
+    p_df.set_defaults(func=cmd_diff)
 
     return p
 

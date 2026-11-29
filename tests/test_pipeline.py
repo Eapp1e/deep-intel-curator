@@ -960,3 +960,148 @@ def test_round5_visualizer_markdown_edge_cases_and_wcag_aa() -> None:
         assert _ratio(vm["bg"], vm["ink"]) >= 7.0, f"Low ink contrast in {style}/{scheme}"
         assert _ratio(vm["bg"], vm["muted"]) >= 4.5, f"Low muted contrast in {style}/{scheme}"
         assert _ratio(vm["bg"], vm["accent"]) >= 4.5, f"Low accent contrast in {style}/{scheme}"
+
+
+def test_func_round1_rss_rdf_and_url_date_parser() -> None:
+    """Verify stdlib RSS 1.0/RDF (Nature-style) parsing and URL-date fallback (Meituan-style)."""
+    from harvester import _parse_feed_xml
+
+    rdf_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+             xmlns:dc="http://purl.org/dc/elements/1.1/"
+             xmlns="http://purl.org/rss/1.0/">
+      <item rdf:about="https://www.nature.com/articles/s41586-026-0001">
+        <title>Frontier Discovery in Protein Design</title>
+        <link>https://www.nature.com/articles/s41586-026-0001</link>
+        <description>Peer-reviewed breakthrough.</description>
+        <dc:date>2026-11-27</dc:date>
+      </item>
+    </rdf:RDF>"""
+    parsed_rdf = _parse_feed_xml(rdf_xml, "Nature", "en")
+    assert len(parsed_rdf) == 1
+    assert parsed_rdf[0]["published_at"] == "2026-11-27"
+    assert "Protein Design" in parsed_rdf[0]["title"]
+
+    rss2_nodate = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel><item>
+      <title>Agent RSI 工程实践</title>
+      <link>https://tech.meituan.com/2026/11/26/agent-rsi-practice.html</link>
+      <description>生产落地总结</description>
+    </item></channel></rss>"""
+    parsed_mt = _parse_feed_xml(rss2_nodate, "Meituan", "zh")
+    assert len(parsed_mt) == 1
+    assert parsed_mt[0]["published_at"] == "2026-11-26"
+
+
+def test_func_round2_html_metadata_feed_autodetect_and_backfill(tmp_path: Path) -> None:
+    """Verify HTML RSS/Atom auto-discovery (link + anchor fallback), date backfill, and nominate feed surfacing."""
+    from _common import compute_source_id
+    from fetcher import _extract_page_metadata
+
+    html_link = (
+        '<html><head>'
+        '<link rel="alternate" type="application/atom+xml" href="/atom/all.xml"/>'
+        '<meta property="article:published_time" content="2026-11-25T10:00:00Z"/>'
+        '<meta name="author" content="Jane Researcher"/>'
+        '</head><body><p>Body</p></body></html>'
+    )
+    meta1 = _extract_page_metadata(html_link, "https://example-blog.org/posts/a")
+    assert meta1["discovered_feeds"] == ["https://example-blog.org/atom/all.xml"]
+    assert meta1["published_at_detected"] == "2026-11-25"
+    assert meta1["author_detected"] == "Jane Researcher"
+
+    html_anchor = (
+        '<html><head><script type="application/ld+json">{"datePublished":"2026-11-20","author":{"name":"Martin"}}</script></head>'
+        '<body><a class="icon-rss" href="/feed.atom">RSS</a></body></html>'
+    )
+    meta2 = _extract_page_metadata(html_anchor, "https://custom-site.org/")
+    assert meta2["discovered_feeds"] == ["https://custom-site.org/feed.atom"]
+    assert meta2["published_at_detected"] == "2026-11-20"
+    assert meta2["author_detected"] == "Martin"
+
+    # Backfill published_at & surface discovered_feed_url in nominate
+    r = _run_cli("ledger.py", "init", "--topic", "Source Hunt Test", "--mode", "source-hunt", "--out-dir", str(tmp_path))
+    rd = Path(json.loads(r.stdout)["run_dir"])
+    u = "https://custom-site.org/articles/deep-dive"
+    sid = compute_source_id(canonicalize_locator(u))
+    (rd / "fetch_manifest.json").write_text(json.dumps({
+        sid: {
+            "domain": "custom-site.org",
+            "fetched_ok": True,
+            "published_at_detected": "2026-11-20",
+            "discovered_feeds": ["https://custom-site.org/feed.atom"],
+        }
+    }), encoding="utf-8")
+    assert _run_cli("ledger.py", "add-evidence", "--run-dir", str(rd), "--json", json.dumps([{
+        "url": u, "title": "Deep Dive", "perspective": "domain_analysis", "source_role": "secondary",
+        "fulltext_read": True, "rule_score": 40, "information_gain": 18, "evidence_rigor": 14, "depth_actionability": 14,
+    }])).returncode == 0
+    saved_card = json.loads((rd / "evidence_cards.jsonl").read_text(encoding="utf-8").strip())
+    assert saved_card["published_at"] == "2026-11-20"
+
+    empty_reg = tmp_path / "empty_reg.yaml"
+    empty_reg.write_text("version: '1.0'\nsources: []\n", encoding="utf-8")
+    r_nom = _run_cli("registry_cli.py", "--registry", str(empty_reg), "nominate", "--run-dir", str(rd))
+    nom = json.loads(r_nom.stdout)
+    assert nom["promote_candidates"][0]["discovered_feed_url"] == "https://custom-site.org/feed.atom"
+
+
+def test_func_round4_export_brief_and_cross_run_diff(tmp_path: Path) -> None:
+    """Verify perspective-grouped export-brief and cross-run intelligence diff (JSON + Markdown)."""
+    r1 = _run_cli("ledger.py", "init", "--topic", "AI Weekly", "--mode", "radar", "--anchor-date", "2026-11-22", "--out-dir", str(tmp_path))
+    r2 = _run_cli("ledger.py", "init", "--topic", "AI Weekly", "--mode", "radar", "--anchor-date", "2026-11-29", "--out-dir", str(tmp_path))
+    d1 = Path(json.loads(r1.stdout)["run_dir"])
+    d2 = Path(json.loads(r2.stdout)["run_dir"])
+
+    assert _run_cli("ledger.py", "add-evidence", "--run-dir", str(d1), "--json", json.dumps([
+        {"url": "https://arxiv.org/abs/2611.00001", "title": "Paper A", "perspective": "primary_official", "source_role": "primary", "rule_score": 38, "information_gain": 16, "evidence_rigor": 13, "depth_actionability": 13, "key_facts": ["Fact A"]},
+        {"url": "https://old-site.org/post", "title": "Old Story", "perspective": "domain_analysis", "source_role": "secondary", "rule_score": 30, "information_gain": 14, "evidence_rigor": 12, "depth_actionability": 12},
+    ])).returncode == 0
+    assert _run_cli("ledger.py", "add-evidence", "--run-dir", str(d2), "--json", json.dumps([
+        {"url": "https://arxiv.org/abs/2611.00001", "title": "Paper A", "perspective": "primary_official", "source_role": "primary", "rule_score": 40, "information_gain": 18, "evidence_rigor": 14, "depth_actionability": 14, "key_facts": ["Fact A upgraded"], "limitations": "Synthetic eval only"},
+        {"url": "https://github.com/neworg/hot-tool", "title": "New Hot Tool", "perspective": "counterevidence", "source_role": "counterevidence", "rule_score": 42, "information_gain": 18, "evidence_rigor": 14, "depth_actionability": 14, "key_facts": ["Real failure case"], "injection_warning": True},
+    ])).returncode == 0
+
+    r_br = _run_cli("ledger.py", "export-brief", "--run-dir", str(d2))
+    assert r_br.returncode == 0
+    assert "## Untrusted-Source Prompt-Injection Alerts" in r_br.stdout
+    assert "## S-Tier Core Pillars" in r_br.stdout
+    assert "## Red-Team Tensions & Source Limitations" in r_br.stdout
+    assert "Synthetic eval only" in r_br.stdout
+
+    r_df = _run_cli("ledger.py", "diff", "--old", str(d1), "--new", str(d2))
+    assert r_df.returncode == 0
+    df = json.loads(r_df.stdout)
+    assert df["summary"]["new_signals"] == 1
+    assert df["summary"]["persisting_signals"] == 1
+    assert df["summary"]["faded_signals"] == 1
+    assert df["persisting_items"][0]["score_delta"] == 6.0
+    assert "github.com" in df["summary"]["newly_discovered_domains"]
+
+    r_md = _run_cli("ledger.py", "diff", "--old", str(d1), "--new", str(d2), "--format", "md")
+    assert r_md.returncode == 0 and "New Hot Tool" in r_md.stdout
+
+
+def test_func_round5_visualizer_csv_export_perspective_and_discovered_strip(tmp_path: Path) -> None:
+    """Verify perspective filter, offline CSV export hook, back-to-top, and discovered-sources block in HTML."""
+    r = _run_cli("ledger.py", "init", "--topic", "家用咖啡机对比", "--mode", "radar", "--out-dir", str(tmp_path))
+    rd = Path(json.loads(r.stdout)["run_dir"])
+    assert _run_cli("ledger.py", "register-sources", "--run-dir", str(rd), "--json", json.dumps([
+        {"domain": "sca.coffee", "name": "SCA", "archetype": "primary_authoritative", "lang": "en"},
+        {"domain": "home-barista.com", "name": "Home-Barista", "archetype": "community_practitioner", "lang": "en"},
+    ])).returncode == 0
+    assert _run_cli("ledger.py", "add-evidence", "--run-dir", str(rd), "--json", json.dumps([{
+        "url": "https://sca.coffee/standard", "title": "SCA Standard", "perspective": "primary_official",
+        "source_role": "primary", "fulltext_read": True, "rule_score": 40, "information_gain": 17, "evidence_rigor": 14, "depth_actionability": 14,
+    }])).returncode == 0
+    (rd / "report.md").write_text("# Coffee\n\n## 核心趋势速览\n标准测试 [E1]\n", encoding="utf-8")
+
+    r_vis = _run_cli("visualizer.py", "render", "--run-dir", str(rd))
+    assert r_vis.returncode == 0, r_vis.stderr
+    html_text = (rd / "report_visual.html").read_text(encoding="utf-8")
+    assert 'id="persp-filter"' in html_text
+    assert 'onclick="exportCsv()"' in html_text
+    assert "EXPORT_DATA" in html_text
+    assert 'id="back-top"' in html_text
+    assert "动态寻源 (2)" in html_text
+    assert "sca.coffee" in html_text
