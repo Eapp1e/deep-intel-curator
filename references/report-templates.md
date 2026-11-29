@@ -108,19 +108,19 @@ All reports MUST satisfy `scripts/gate_check.py --stage report`:
 
 ---
 
-## Optional Deliverable: Standalone Visual HTML Report (`visualizer.py`)
+## Optional Deliverable: Minimalist Standalone Visual HTML Report (`visualizer.py`)
 
-When the user requests a visual report, dashboard, or shareable presentation
+When the user requests a visual report, shareable HTML, or PDF-printable deliverable
 after passing `gate_check.py --stage report`, generate `<RUN_DIR>/report_visual.html`:
 
 ```bash
-python "<SKILL_DIR>/scripts/visualizer.py" render --run-dir "<RUN_DIR>" [--theme light|dark]
+python "<SKILL_DIR>/scripts/visualizer.py" render --run-dir "<RUN_DIR>" --style paper --theme system
 ```
 
-Included modules (100% offline, zero external CDN dependencies, print-to-PDF ready):
-1. **Executive Masthead & 6 KPI Cards**: Independent source families, S/A evidence count, primary ratio, fulltext read ratio, counterevidence count, average S/A score.
-2. **Inline SVG Analytics Suite**: Screening & Denoising Funnel, 5-Perspective Coverage Radar, Top-12 Two-Stage Stacked Score Bars (`Rule 0–50 + Semantic 0–50`), Source Role & Grade Donut Charts.
-3. **Interactive Report Viewer + Sidebar TOC**: Clickable `[E#]` citation pills jumping directly to verified evidence cards, plus highlighted `[单源待核]` and `【推论】` badges.
-4. **Searchable & Filterable Evidence Explorer**: Filter by `S`/`A`/`B`/`DROP` grade and keyword search across titles, domains, and extracted facts.
-5. **Noise Filter Audit & Retrieval Hop Timeline**: Full transparency into dropped farms/duplicates and chronological retrieval hops.
+Included modules (100% offline, zero external CDN dependencies, WCAG AA verified, print-to-PDF ready):
+1. **5 Curated Editorial Themes + Icon-Only Color Mode**: Switch instantly among `paper | swiss | nordic | sepia | mono`, plus pure SVG icon controls for Light / Dark / System (`prefers-color-scheme`) and Print/PDF.
+2. **Minimalist Overview Analytics**: Crisp Tufte-style SVG bars for Screening Flow, Universal 4-Archetype Breadth, 5-Perspective Coverage, clickable Top-12 Two-Stage Score Bars, and Run-Discovered Domain Authorities.
+3. **Editorial Reading View + Quiet TOC**: Comfortable single-column prose with floating `[E#]` citation hover previews, `[单源待核]` and `【推论】` markers, and keyboard-accessible focus/Esc support.
+4. **Multi-Filter Evidence Ledger + Offline CSV Export**: Filter by Grade (`S/A/B/DROP`), Universal Archetype, Perspective, and keyword search; sort by total/semantic/rule/date; export filtered sources as UTF-8 BOM CSV.
+5. **Noise Filter Audit & Retrieval Hop Timeline**: Transparent dropped-source log and chronological search hop ledger.
 

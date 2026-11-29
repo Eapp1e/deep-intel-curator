@@ -70,6 +70,7 @@ DEFAULT_FACTOR_WEIGHTS: dict[str, float] = {
 ENGAGEMENT_WEIGHTS: dict[str, list[tuple[str, float]]] = {
     "hackernews": [("points", 0.55), ("comments", 0.45)],
     "hf_papers": [("upvotes", 0.65), ("comments", 0.35)],
+    "openalex": [("citations", 1.0)],
     "reddit": [("score", 0.55), ("num_comments", 0.45)],
     "github": [("stars", 0.65), ("forks", 0.20), ("comments", 0.15)],
     "v2ex": [("replies", 1.0)],
@@ -82,6 +83,7 @@ ENGAGEMENT_WEIGHTS: dict[str, list[tuple[str, float]]] = {
 PLATFORM_LOG_REF: dict[str, float] = {
     "hackernews": 6.2,
     "hf_papers": 4.8,
+    "openalex": 6.5,
     "reddit": 7.6,
     "github": 9.2,
     "v2ex": 4.8,

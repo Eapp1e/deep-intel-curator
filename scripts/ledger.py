@@ -38,6 +38,7 @@ from _common import (
     extract_domain,
     extract_source_family,
     grade_from_score,
+    load_profile,
     normalize_archetype,
     now_utc_iso,
     read_json,
@@ -82,17 +83,28 @@ def cmd_init(args: argparse.Namespace) -> int:
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "fulltexts").mkdir(exist_ok=True)
 
-    mode_cfg = dict(MODE_CONFIGS[args.mode])
-    domain_pack = detect_domain_pack(args.topic, args.domain)
+    profile = load_profile(Path(args.profile)) if args.profile else load_profile()
+    effective_mode = args.mode or str(profile.get("default_mode") or "deep-dive")
+    if effective_mode not in MODE_CONFIGS:
+        effective_mode = "deep-dive"
+    if args.languages:
+        effective_langs = [lang.strip() for lang in args.languages.split(",") if lang.strip()]
+    else:
+        prof_langs = profile.get("default_languages") or ["zh", "en"]
+        effective_langs = [str(l).strip() for l in prof_langs if str(l).strip()] or ["zh", "en"]
+    effective_domain_req = args.domain or str(profile.get("default_domain") or "auto")
+
+    mode_cfg = dict(MODE_CONFIGS[effective_mode])
+    domain_pack = detect_domain_pack(args.topic, effective_domain_req)
     manifest = {
         "schema_version": "2.2.0",
         "run_id": run_name,
         "topic": args.topic,
-        "mode": args.mode,
+        "mode": effective_mode,
         "intent": args.intent,
         "domain_pack": domain_pack,
         "discovered_sources_count": 0,
-        "languages": [lang.strip() for lang in args.languages.split(",") if lang.strip()],
+        "languages": effective_langs,
         "anchor_date": anchor_date,
         "created_utc": now_utc_iso(),
         "current_stage": "stage_0_anchored",
@@ -123,8 +135,9 @@ def cmd_init(args: argparse.Namespace) -> int:
         "status": "ok",
         "run_dir": str(run_dir),
         "anchor_date": anchor_date,
-        "mode": args.mode,
+        "mode": effective_mode,
         "intent": args.intent,
+        "languages": effective_langs,
         "domain_pack": domain_pack,
         "dynamic_source_discovery_required": (domain_pack == "universal"),
         "required_perspectives": mode_cfg["required_perspectives"],
@@ -553,22 +566,25 @@ def cmd_add_evidence(args: argparse.Namespace) -> int:
         if perspective not in PERSPECTIVES:
             raise SystemExit(f"ERROR: Invalid perspective '{perspective}'. Valid: {PERSPECTIVES}")
 
-        info_gain = _clamp_score(item.get("information_gain", 0), 20.0, "information_gain")
-        rigor = _clamp_score(item.get("evidence_rigor", 0), 15.0, "evidence_rigor")
-        depth = _clamp_score(item.get("depth_actionability", 0), 15.0, "depth_actionability")
-        semantic_score = round(info_gain + rigor + depth, 2)
-
-        rule_score = float(item.get("rule_score", base_cand.get("rule_score", 20.0)))
-        rule_score = round(min(50.0, max(0.0, rule_score)), 2)
-        total_score = round(rule_score + semantic_score, 2)
-        grade = grade_from_score(total_score)
-
         ft_path = run_dir / "fulltexts" / f"{sid}.md"
         ft_exists = ft_path.exists() and ft_path.stat().st_size >= 150
         via_browser = bool(item.get("fulltext_via_browser_or_local"))
         fulltext_read = bool(item.get("fulltext_read", ft_exists))
         if fulltext_read and not ft_exists and not via_browser:
             warnings.append(f"{sid}: fulltext_read=true asserted without fulltexts/{sid}.md on disk.")
+
+        info_gain = _clamp_score(item.get("information_gain", 0), 20.0, "information_gain")
+        rigor = _clamp_score(item.get("evidence_rigor", 0), 15.0, "evidence_rigor")
+        depth = _clamp_score(item.get("depth_actionability", 0), 15.0, "depth_actionability")
+        if not fulltext_read and rigor > 8.0:
+            warnings.append(f"{sid}: fulltext_read=false -> auto-capped evidence_rigor from {rigor} to 8.0 per scoring-rubric.md.")
+            rigor = 8.0
+        semantic_score = round(info_gain + rigor + depth, 2)
+
+        rule_score = float(item.get("rule_score", base_cand.get("rule_score", 20.0)))
+        rule_score = round(min(50.0, max(0.0, rule_score)), 2)
+        total_score = round(rule_score + semantic_score, 2)
+        grade = grade_from_score(total_score)
 
         f_entry = fetch_meta.get(sid, {}) if isinstance(fetch_meta, dict) else {}
         injection_hits = item.get("injection_hits") or f_entry.get("injection_hits") or []
@@ -861,6 +877,163 @@ def cmd_export_brief(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# list-runs & verify-integrity (Workspace Continuity & Crash Recovery)
+# ---------------------------------------------------------------------------
+
+def cmd_list_runs(args: argparse.Namespace) -> int:
+    base = Path(args.out_dir).expanduser().resolve()
+    runs: list[dict[str, Any]] = []
+    if base.exists():
+        for child in sorted(base.iterdir(), reverse=True):
+            man_path = child / "run_manifest.json"
+            if not child.is_dir() or not man_path.exists():
+                continue
+            man = read_json(man_path, {}) or {}
+            cards = read_jsonl(child / "evidence_cards.jsonl")
+            valid_cnt = sum(1 for c in cards if c.get("grade") != "DROP")
+            runs.append({
+                "run_id": man.get("run_id", child.name),
+                "path": str(child),
+                "topic": man.get("topic", ""),
+                "mode": man.get("mode", ""),
+                "domain_pack": man.get("domain_pack") or detect_domain_pack(man.get("topic", ""), "auto"),
+                "anchor_date": man.get("anchor_date", ""),
+                "current_stage": man.get("current_stage", ""),
+                "valid_cards": valid_cnt,
+                "has_report": (child / "report.md").exists(),
+                "has_visual_html": (child / "report_visual.html").exists(),
+            })
+    print(json.dumps({"base_dir": str(base), "total_runs": len(runs), "runs": runs}, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_verify_integrity(args: argparse.Namespace) -> int:
+    run_dir = Path(args.run_dir).expanduser().resolve()
+    manifest = _load_manifest(run_dir)
+    issues: list[str] = []
+    corrupt_lines: dict[str, list[int]] = {}
+
+    for fname in ("hops.jsonl", "raw_items.jsonl", "scored_candidates.jsonl", "dropped_items.jsonl", "evidence_cards.jsonl"):
+        fpath = run_dir / fname
+        if not fpath.exists():
+            continue
+        bad_ln: list[int] = []
+        with fpath.open("r", encoding="utf-8") as f:
+            for idx, ln in enumerate(f, 1):
+                s = ln.strip()
+                if not s:
+                    continue
+                try:
+                    json.loads(s)
+                except json.JSONDecodeError:
+                    bad_ln.append(idx)
+        if bad_ln:
+            corrupt_lines[fname] = bad_ln
+            issues.append(f"Corrupt JSONL line(s) in {fname}: {bad_ln}")
+
+    cards = read_jsonl(run_dir / "evidence_cards.jsonl")
+    seen_eids: set[str] = set()
+    seen_sids: set[str] = set()
+    missing_ft: list[str] = []
+    for c in cards:
+        eid = str(c.get("evidence_id") or "")
+        sid = str(c.get("source_id") or "")
+        if eid in seen_eids:
+            issues.append(f"Duplicate evidence_id: {eid}")
+        seen_eids.add(eid)
+        if sid in seen_sids:
+            issues.append(f"Duplicate source_id in evidence_cards: {sid}")
+        seen_sids.add(sid)
+        if c.get("fulltext_read") and not c.get("fulltext_via_browser_or_local"):
+            ft_p = run_dir / "fulltexts" / f"{sid}.md"
+            if not ft_p.exists() or ft_p.stat().st_size < 150:
+                missing_ft.append(eid or sid)
+        if contains_secret(json.dumps(c, ensure_ascii=False)):
+            issues.append(f"Potential secret detected inside evidence card {eid}")
+
+    if missing_ft:
+        issues.append(f"Evidence card(s) claiming fulltext_read without disk artifact: {missing_ft}")
+
+    ok = len(issues) == 0
+    print(json.dumps({
+        "status": "ok" if ok else "issues_found",
+        "run_id": manifest.get("run_id"),
+        "evidence_cards_checked": len(cards),
+        "corrupt_jsonl_lines": corrupt_lines,
+        "issues": issues,
+    }, ensure_ascii=False, indent=2))
+    return 0 if ok else 1
+
+
+# ---------------------------------------------------------------------------
+# next-batch (Stage 3b Batched Fulltext Reading Assistant)
+# ---------------------------------------------------------------------------
+
+def cmd_next_batch(args: argparse.Namespace) -> int:
+    run_dir = Path(args.run_dir).expanduser().resolve()
+    _load_manifest(run_dir)
+    scored = read_jsonl(run_dir / "scored_candidates.jsonl")
+    cards = read_jsonl(run_dir / "evidence_cards.jsonl")
+    fetch_meta = read_json(run_dir / "fetch_manifest.json", {}) or {}
+    graded_sids = {c.get("source_id") for c in cards if c.get("source_id")}
+
+    selected = [s for s in scored if s.get("selected_for_fetch")]
+    remaining = [s for s in selected if s.get("source_id") not in graded_sids]
+
+    # Round-robin interleave by universal archetype so every reading batch has balanced breadth
+    buckets: dict[str, list[dict[str, Any]]] = {a: [] for a in ARCHETYPES}
+    other: list[dict[str, Any]] = []
+    for s in remaining:
+        a = normalize_archetype(s.get("source_archetype"))
+        if a in buckets:
+            buckets[a].append(s)
+        else:
+            other.append(s)
+    interleaved: list[dict[str, Any]] = []
+    while any(buckets.values()):
+        for a in ARCHETYPES:
+            if buckets[a]:
+                interleaved.append(buckets[a].pop(0))
+    interleaved.extend(other)
+    batch = interleaved[: args.size]
+
+    items_out: list[dict[str, Any]] = []
+    for cand in batch:
+        sid = cand["source_id"]
+        ft_path = run_dir / "fulltexts" / f"{sid}.md"
+        ft_ready = ft_path.exists() and ft_path.stat().st_size >= 150
+        f_entry = fetch_meta.get(sid, {}) if isinstance(fetch_meta, dict) else {}
+        entry: dict[str, Any] = {
+            "source_id": sid,
+            "rule_rank": cand.get("rule_rank"),
+            "rule_score": cand.get("rule_score"),
+            "domain": cand.get("domain"),
+            "archetype": cand.get("source_archetype"),
+            "perspectives_seen": cand.get("perspectives_seen") or [],
+            "published_at": cand.get("published_at") or f_entry.get("published_at_detected") or "",
+            "title": cand.get("title", ""),
+            "raw_url": cand.get("raw_url", ""),
+            "fulltext_ready": ft_ready,
+            "fulltext_path": str(ft_path) if ft_ready else "",
+            "injection_warning": bool(f_entry.get("injection_warning")),
+        }
+        if args.include_preview and ft_ready:
+            raw_md = ft_path.read_text(encoding="utf-8", errors="replace")
+            entry["preview"] = raw_md[:800]
+        items_out.append(entry)
+
+    print(json.dumps({
+        "status": "ok",
+        "selected_total": len(selected),
+        "already_graded": len(selected) - len(remaining),
+        "remaining_to_grade": len(remaining),
+        "batch_size": len(items_out),
+        "batch": items_out,
+    }, ensure_ascii=False, indent=2))
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # diff (Cross-Run Intelligence Delta Comparison)
 # ---------------------------------------------------------------------------
 
@@ -972,12 +1145,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_init = sub.add_parser("init", help="Initialize a new research run")
     p_init.add_argument("--topic", required=True)
-    p_init.add_argument("--mode", choices=sorted(MODE_CONFIGS), default="deep-dive")
+    p_init.add_argument("--mode", choices=sorted(MODE_CONFIGS), default=None, help="Defaults to profile.yaml default_mode (deep-dive)")
     p_init.add_argument("--intent", choices=INTENTS, default="general", help="Intent profile for 7-factor source weighting & breadth routing")
-    p_init.add_argument("--domain", default="auto", help="Domain pack: auto (default), universal, tech_ai_coding, or installed pack id")
+    p_init.add_argument("--domain", default=None, help="Domain pack: auto (default), universal, tech_ai_coding, or installed pack id")
     p_init.add_argument("--out-dir", default="runs")
     p_init.add_argument("--name", help="Optional custom run folder name")
-    p_init.add_argument("--languages", default="zh,en", help="Comma-separated language codes")
+    p_init.add_argument("--languages", default=None, help="Comma-separated language codes (defaults to profile.yaml)")
+    p_init.add_argument("--profile", help="Optional custom profile.yaml path")
     p_init.add_argument("--anchor-date", help="Override YYYY-MM-DD temporal anchor")
     p_init.add_argument("--force", action="store_true")
     p_init.set_defaults(func=cmd_init)
@@ -1042,6 +1216,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_df.add_argument("--format", choices=["json", "md"], default="json")
     p_df.add_argument("--out", help="Optional output file path")
     p_df.set_defaults(func=cmd_diff)
+
+    p_lr = sub.add_parser("list-runs", help="List all research runs in a directory with stage & card summary")
+    p_lr.add_argument("--out-dir", default="runs")
+    p_lr.set_defaults(func=cmd_list_runs)
+
+    p_vi = sub.add_parser("verify-integrity", help="Audit JSONL health, referential fulltext links, duplicates & secrets")
+    p_vi.add_argument("--run-dir", required=True)
+    p_vi.set_defaults(func=cmd_verify_integrity)
+
+    p_nb = sub.add_parser("next-batch", help="Return next ungraded batch (5-8) of Top-K candidates for Stage 3b reading")
+    p_nb.add_argument("--run-dir", required=True)
+    p_nb.add_argument("--size", type=int, default=6)
+    p_nb.add_argument("--include-preview", action="store_true")
+    p_nb.set_defaults(func=cmd_next_batch)
 
     return p
 

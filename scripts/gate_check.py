@@ -379,6 +379,30 @@ def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tup
             f"Broaden universal source archetypes ({missing_arch}): sweep primary authoritative, structured data/artifacts, deep editorial, and practitioner communities for this domain."
         )
 
+    sa_missing_facts = [
+        c.get("evidence_id") or c.get("source_id")
+        for c in sa_cards
+        if not [f for f in (c.get("key_facts") or []) if str(f).strip()]
+    ]
+    if sa_missing_facts:
+        failures.append({
+            "check": "sa_key_facts_populated",
+            "missing_fact_cards": sa_missing_facts,
+        })
+        delta_suggestions.append(f"Populate concrete verifiable key_facts for S/A evidence cards: {sa_missing_facts}.")
+
+    calibration_warnings: list[str] = []
+    if len(valid_cards) >= 6:
+        sem_counts: dict[float, int] = {}
+        for c in valid_cards:
+            sv = round(float(c.get("semantic_score", 0)), 1)
+            sem_counts[sv] = sem_counts.get(sv, 0) + 1
+        top_sv, top_cnt = max(sem_counts.items(), key=lambda kv: kv[1])
+        if top_cnt / len(valid_cards) >= 0.80:
+            calibration_warnings.append(
+                f"Score compression detected: {top_cnt}/{len(valid_cards)} valid cards share identical semantic_score={top_sv}. Re-check rubric differentiation."
+            )
+
     delta_done = int(manifest.get("delta_rounds_completed", 0))
     max_delta = int(cfg["max_delta_rounds"])
 
@@ -413,6 +437,7 @@ def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tup
             "archetypes_covered": sorted(archetypes_covered),
         },
         "failures": failures,
+        "calibration_warnings": calibration_warnings,
         "delta_suggestions": delta_suggestions,
     }
     if override_applied:

@@ -43,9 +43,11 @@ from _common import (
     detect_domain_pack,
     ensure_utf8_stdio,
     load_effective_source_matrix,
+    load_profile,
     load_yaml,
     parse_date_utc,
     read_json,
+    resolve_feed_url,
 )
 
 ensure_utf8_stdio()
@@ -120,6 +122,82 @@ def harvest_hackernews(query: str, limit: int = 12, days: int | None = None) -> 
             },
         })
     return items, "ok" if items else "empty"
+
+
+def _reconstruct_openalex_abstract(inv_idx: dict[str, list[int]] | None, limit: int = 500) -> str:
+    if not isinstance(inv_idx, dict) or not inv_idx:
+        return ""
+    pairs: list[tuple[int, str]] = []
+    for word, positions in inv_idx.items():
+        if isinstance(positions, list):
+            for pos in positions:
+                pairs.append((int(pos), str(word)))
+    pairs.sort(key=lambda x: x[0])
+    return _clean_text(" ".join(w for _, w in pairs), limit)
+
+
+def harvest_openalex(query: str, limit: int = 10, days: int | None = None) -> tuple[list[dict[str, Any]], str]:
+    """Universal zero-key OpenAlex collector covering 250M+ peer-reviewed works across ALL disciplines."""
+    params: dict[str, Any] = {
+        "search": query,
+        "per-page": min(25, max(10, limit * 2)),
+        "sort": "relevance_score:desc",
+    }
+    filters = ["type:article|preprint|review"]
+    if days and days > 0:
+        since_str = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+        filters.append(f"from_publication_date:{since_str}")
+    params["filter"] = ",".join(filters)
+    try:
+        resp = requests.get(
+            "https://api.openalex.org/works",
+            params=params,
+            headers={"User-Agent": "deep-intel-curator/0.1 (mailto:research@example.org)"},
+            timeout=15,
+        )
+        resp.raise_for_status()
+        works = resp.json().get("results", [])
+    except Exception as exc:
+        return [], f"error: {exc}"
+
+    items: list[dict[str, Any]] = []
+    for idx, w in enumerate(works, 1):
+        title = _clean_text(w.get("display_name") or w.get("title"), 240)
+        oa = w.get("open_access") or {}
+        loc = w.get("primary_location") or {}
+        src_obj = loc.get("source") or {}
+        url = (
+            oa.get("oa_url")
+            or loc.get("landing_page_url")
+            or w.get("doi")
+            or w.get("id")
+            or ""
+        ).strip()
+        if not title or not url:
+            continue
+        abstract = _reconstruct_openalex_abstract(w.get("abstract_inverted_index"), 500)
+        venue = str(src_obj.get("display_name") or "OpenAlex")
+        authors = [
+            (a.get("author") or {}).get("display_name", "")
+            for a in (w.get("authorships") or [])[:3]
+            if isinstance(a, dict)
+        ]
+        cited = int(w.get("cited_by_count") or 0)
+        items.append({
+            "title": title,
+            "url": url,
+            "snippet": abstract or f"{venue} ({cited} citations)",
+            "author": ", ".join(a for a in authors if a),
+            "publisher": venue,
+            "published_at": str(w.get("publication_date") or "")[:10],
+            "channel": "openalex",
+            "perspective": "primary_official",
+            "rank": idx,
+            "engagement": {"citations": cited},
+        })
+        if len(items) >= limit:
+            break
+    return items, ("ok" if items else "empty")
 
 
 def harvest_arxiv(query: str, limit: int = 10, days: int | None = None) -> tuple[list[dict[str, Any]], str]:
@@ -656,12 +734,19 @@ def harvest_rss_registry(
     keyword_filter: bool = True,
 ) -> tuple[list[dict[str, Any]], str]:
     reg = load_yaml(registry_path, {}) or {}
-    sources = [s for s in (reg.get("sources") or []) if s.get("feed_url")]
+    prof_cfg = load_profile()
+    sources = []
+    for s in (reg.get("sources") or []):
+        f_resolved = resolve_feed_url(str(s.get("feed_url") or ""), prof_cfg)
+        if f_resolved:
+            entry = dict(s)
+            entry["feed_url"] = f_resolved
+            sources.append(entry)
 
     # Include any RSS/Atom feed URLs dynamically registered for this run (highest priority)
     disc_feeds: list[dict[str, Any]] = []
     for dom, prof in (discovered_platforms or {}).items():
-        f_url = str(prof.get("feed_url") or "").strip()
+        f_url = resolve_feed_url(str(prof.get("feed_url") or ""), prof_cfg)
         if f_url:
             disc_feeds.append({
                 "name": prof.get("name", dom),
@@ -883,6 +968,7 @@ def harvest_brave(query: str, limit: int = 10, days: int | None = None) -> tuple
 COLLECTORS = {
     "hackernews": harvest_hackernews,
     "arxiv": harvest_arxiv,
+    "openalex": harvest_openalex,
     "hf_papers": harvest_hf_papers,
     "github": harvest_github,
     "reddit": harvest_reddit,

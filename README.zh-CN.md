@@ -41,7 +41,7 @@
 ```mermaid
 flowchart TD
     S0["Stage 0: 时间锚定与个人偏好加载"] --> S1["Stage 1: 5维正交检索矩阵规划 (ledger.py plan)"]
-    S1 --> S2A["通道A: 零Key多源并发采集\n(HN / arXiv / GitHub / Reddit / V2EX / 掘金 / RSS)"]
+    S1 --> S2A["通道A: 零Key多源并发采集\n(OpenAlex / HN / arXiv / GitHub / Reddit / V2EX / 掘金 / RSS)"]
     S1 --> S2B["通道B: 中英双语开放检索\n(宿主联网搜索 / 并行 Subagent)"]
     S2A --> INGEST["ledger.py ingest: DOI/arXiv/URL 规范化与跨通道合并"]
     S2B --> INGEST
@@ -137,24 +137,28 @@ python scripts/harvester.py harvest --query "AI agent memory" --zh-query "AI 智
 python scripts/scorer.py score --run-dir runs/<run_id>
 python scripts/gate_check.py --stage breadth --run-dir runs/<run_id>
 
-# 5. SSRF 防护正文抽取 + 自动探测 RSS/发布日期 + 防隐蔽注入隔离
+# 5. SSRF 防护正文抽取（支持 arXiv HTML5 全文直抽、PDF/RSS/日期自动探测与隐蔽注入隔离）
 python scripts/fetcher.py fetch --run-dir runs/<run_id>
 
-# 6. 录入第二段精读证据卡并运行 Gate 2 覆盖度硬门禁
+# 6. 按四原型均衡轮询领取精读批次，录入第二段证据卡并运行 Gate 2 覆盖度硬门禁
+python scripts/ledger.py next-batch --run-dir runs/<run_id> --size 6 --include-preview
 python scripts/ledger.py add-evidence --run-dir runs/<run_id> --file examples/sample_evidence_cards.json
 python scripts/gate_check.py --stage coverage --run-dir runs/<run_id>
 
-# 7. 导出信源透明表与视角分组整合简报，运行 Gate 3 终稿审计硬门禁
+# 7. 导出信源透明表与视角分组整合简报，校验台账完整性并运行 Gate 3 终稿审计硬门禁
 python scripts/ledger.py export-bib --run-dir runs/<run_id> --out runs/<run_id>/bib_appendix.md
 python scripts/ledger.py export-brief --run-dir runs/<run_id> --out runs/<run_id>/synthesis_brief.md
+python scripts/ledger.py verify-integrity --run-dir runs/<run_id>
 python scripts/gate_check.py --stage report --run-dir runs/<run_id> --report runs/<run_id>/report.md
 
-# 8. （可选）一键生成极简 5 主题可视化 HTML 报告（支持离线 CSV 导出、图标明暗切换与 PDF 打印）
+# 8. （可选）一键生成极简 5 主题可视化 HTML 报告（支持一键复制引用、离线 CSV 导出与 PDF 打印）
 python scripts/visualizer.py render --run-dir runs/<run_id> --style paper --theme system
 
-# 9. 自动提名高分域名（附探测到的 RSS 链接）、订阅源存活巡检、跨轮次增量对比与导出 OPML 2.0
+# 9. 查看偏好配置、自动提名高分域名、订阅源存活巡检、多轮运行管理/对比与导出 OPML 2.0
+python scripts/registry_cli.py profile
 python scripts/registry_cli.py nominate --run-dir runs/<run_id>
 python scripts/registry_cli.py health-check
+python scripts/ledger.py list-runs --runs-root runs
 python scripts/ledger.py diff --old runs/<prev_run_id> --new runs/<run_id> --format md
 python scripts/registry_cli.py export-opml --out curated_sources.opml
 ```
@@ -165,7 +169,7 @@ python scripts/registry_cli.py export-opml --out curated_sources.opml
 
 | 层级 | 配置要求 | 能力说明 |
 | :--- | :--- | :--- |
-| **L0 零配置默认层** | 无需任何付费 API Key | 宿主联网搜索 + 免费 HN / arXiv / GitHub / Reddit / V2EX / 掘金 / Dev.to / 内置 RSS & Atom + `BeautifulSoup` / `trafilatura` / Jina Reader 正文抽取 |
+| **L0 零配置默认层** | 无需任何付费 API Key | 宿主联网搜索 + 免费 **OpenAlex**（2.5 亿+全学科同行评审文献）/ HN / arXiv / GitHub / Reddit / V2EX / 掘金 / Dev.to / 内置 RSS & Atom（支持 `profile.yaml` 配置 `rsshub://` 简写）+ arXiv HTML5 / `BeautifulSoup` / `trafilatura` / Jina Reader 正文抽取 |
 | **L1 可选环境变量增强** | 按需配置 `SEARXNG_URL`、`TAVILY_API_KEY`、`EXA_API_KEY`、`BRAVE_API_KEY`、`GITHUB_TOKEN`；可选 `crawl4ai`（`--use-crawl4ai`） | `harvester.py --channels default` 自动识别已配置的环境变量并启用，显著增强冷门长文召回与反爬抓取能力 |
 | **L2 生态外接扩展** | 标准 RSS / OPML 及宿主级 MCP | 通过 OPML 2.0 与 **Folo**、**RSSHub** 互通；可在宿主层按需挂载外部 MCP（如 **Firecrawl**、**TrendRadar**） |
 

@@ -556,6 +556,9 @@ def render_visual_report(
               {inj_badge}
             </div>
             <div class="ev-score-group">
+              <button class="copy-btn" title="复制 Markdown 引用" aria-label="复制引用" onclick="copyCite('{eid}', this)">
+                <svg class="icon-svg" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
               <span class="ev-score-sub mono">{rsc:.1f} + {ssc:.1f}</span>
               <span class="ev-score-main mono">{tot:.1f}</span>
             </div>
@@ -999,7 +1002,14 @@ def render_visual_report(
   .g-drop {{ color: var(--muted); border-color: var(--line); }}
   .ev-id {{ font-size: 12.5px; font-weight: 600; color: var(--ink); }}
   .ev-meta {{ font-size: 12px; color: var(--muted); }}
-  .ev-score-group {{ display: flex; align-items: baseline; gap: 8px; }}
+  .ev-score-group {{ display: flex; align-items: center; gap: 8px; }}
+  .copy-btn {{
+    width: 24px; height: 24px; border: none; background: transparent; color: var(--muted);
+    border-radius: var(--radius); display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; padding: 0; opacity: 0.45; transition: opacity 0.14s, color 0.14s;
+  }}
+  .ev-row:hover .copy-btn, .copy-btn:focus-visible {{ opacity: 1; }}
+  .copy-btn:hover, .copy-btn.copied {{ color: var(--accent); opacity: 1; }}
   .ev-score-sub {{ font-size: 11.5px; color: var(--muted); }}
   .ev-score-main {{ font-size: 15px; font-weight: 650; color: var(--ink); }}
   .ev-title {{ margin: 6px 0 8px; font-size: 15.5px; font-weight: 600; line-height: 1.45; }}
@@ -1043,7 +1053,7 @@ def render_visual_report(
     .ctrl-search {{ margin-left: 0; width: 100%; }}
   }}
   @media print {{
-    .topbar, .progress-line, .toc-rail, .toolbar, .cite-popover, .back-top {{ display: none !important; }}
+    .topbar, .progress-line, .toc-rail, .toolbar, .cite-popover, .back-top, .copy-btn {{ display: none !important; }}
     .view {{ display: block !important; margin-bottom: 24px; }}
     .reading-layout {{ display: block; }}
     .page {{ max-width: none; padding: 0; }}
@@ -1318,6 +1328,19 @@ def render_visual_report(
     if (cntEl) cntEl.textContent = shown + '/' + rows.length;
   }}
 
+  function copyCite(eid, btn) {{
+    const row = EXPORT_DATA.find(r => r.id === eid);
+    if (!row) return;
+    const text = '- [' + row.id + '] ' + row.title + ' (' + row.domain + ', ' + row.date + ') — ' + row.url;
+    if (navigator.clipboard && navigator.clipboard.writeText) {{
+      navigator.clipboard.writeText(text).catch(() => {{}});
+    }}
+    if (btn) {{
+      btn.classList.add('copied');
+      setTimeout(() => btn.classList.remove('copied'), 1200);
+    }}
+  }}
+
   function exportCsv() {{
     const visibleIds = new Set(
       Array.from(document.querySelectorAll('.ev-row'))
@@ -1425,6 +1448,14 @@ def render_visual_report(
     }});
     document.addEventListener('keydown', ev => {{
       if (ev.key === 'Escape') pop.classList.remove('visible');
+      if (ev.key === '/' && document.activeElement && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {{
+        const ledger = document.getElementById('view-ledger');
+        if (ledger && ledger.classList.contains('active')) {{
+          ev.preventDefault();
+          const inp = document.getElementById('ev-search');
+          if (inp) inp.focus();
+        }}
+      }}
     }});
   }})();
 </script>

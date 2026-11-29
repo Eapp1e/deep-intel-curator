@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import io
 import ipaddress
 import json
 import re
@@ -61,7 +62,7 @@ MAX_REDIRECTS = 5
 BINARY_CONTENT_PREFIXES = (
     "image/", "audio/", "video/", "font/",
     "application/zip", "application/gzip", "application/x-tar",
-    "application/octet-stream", "application/pdf",
+    "application/octet-stream",
 )
 
 HIDDEN_STYLE_RE = re.compile(
@@ -70,6 +71,7 @@ HIDDEN_STYLE_RE = re.compile(
 )
 
 GITHUB_ROOT_REPO_RE = re.compile(r"^https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?(?:\?.*|#.*)?$")
+ARXIV_URL_ID_RE = re.compile(r"^https?://(?:www\.)?arxiv\.org/(?:abs|pdf|html)/(\d{4}\.\d{4,}(?:v\d+)?)(?:\.pdf)?(?:\?.*|#.*)?$", re.IGNORECASE)
 
 
 _FAKE_IP_TUN_NET = ipaddress.ip_network("198.18.0.0/15")
@@ -212,6 +214,54 @@ def _decode_bytes(raw: bytes, headers_lower: dict[str, str]) -> str:
         except (LookupError, UnicodeDecodeError):
             continue
     return raw.decode("utf-8", errors="replace")
+
+
+def _extract_pdf_bytes(raw_bytes: bytes, max_pages: int = 20) -> str:
+    """Extract text from PDF bytes if optional pypdf or PyMuPDF (fitz) is installed."""
+    try:
+        import pypdf  # type: ignore
+
+        reader = pypdf.PdfReader(io.BytesIO(raw_bytes))
+        pages = [p.extract_text() or "" for p in reader.pages[:max_pages]]
+        return "\n\n".join(p.strip() for p in pages if p.strip()).strip()
+    except Exception:
+        pass
+    try:
+        import fitz  # type: ignore
+
+        doc = fitz.open(stream=raw_bytes, filetype="pdf")
+        pages = [doc[i].get_text("text") or "" for i in range(min(len(doc), max_pages))]
+        doc.close()
+        return "\n\n".join(p.strip() for p in pages if p.strip()).strip()
+    except Exception:
+        return ""
+
+
+def _extract_arxiv_paper(url: str, timeout: int = 12) -> tuple[str, str, str, dict[str, Any]]:
+    """Smart arXiv extractor: tries full HTML5 paper first, falls back cleanly to /abs/."""
+    m = ARXIV_URL_ID_RE.match(url.strip())
+    if not m:
+        return "", "", "", {}
+    aid = m.group(1)
+    html5_url = f"https://arxiv.org/html/{aid}"
+    status, hdrs, raw, final_u, err = _safe_http_get(html5_url, headers=HEADERS, timeout=timeout, max_bytes=MAX_DOWNLOAD_BYTES)
+    if not err and status == 200 and raw and len(raw) >= 1000:
+        decoded = _decode_bytes(raw, hdrs)
+        meta = _extract_page_metadata(decoded, final_u or html5_url)
+        title, md = _extract_with_bs4(decoded)
+        if len(md) >= 500:
+            return md, title, "arxiv_html5", meta
+
+    # Fallback: structured abstract page (handles /pdf/ URLs even when HTML5 isn't rendered)
+    abs_url = f"https://arxiv.org/abs/{aid}"
+    status, hdrs, raw, final_u, err = _safe_http_get(abs_url, headers=HEADERS, timeout=timeout, max_bytes=512 * 1024)
+    if not err and status == 200 and raw:
+        decoded = _decode_bytes(raw, hdrs)
+        meta = _extract_page_metadata(decoded, final_u or abs_url)
+        title, md = _extract_with_bs4(decoded)
+        if len(md) >= 200:
+            return md, title, "arxiv_abs_fallback", meta
+    return "", "", "", {}
 
 
 def _extract_github_readme(url: str, timeout: int = 10) -> str:
@@ -474,15 +524,26 @@ def fetch_single_url(
     error = ""
     page_meta: dict[str, Any] = {"discovered_feeds": [], "published_at_detected": "", "author_detected": ""}
 
-    # Tier 0: Clean GitHub raw README fast-path for root repo URLs
-    gh_readme = _extract_github_readme(url, timeout=min(timeout, 10))
-    if len(gh_readme) >= 200:
-        text = gh_readme
-        method = "github_raw_readme"
-        m_gh = GITHUB_ROOT_REPO_RE.match(url.strip())
-        if m_gh:
-            owner, repo = m_gh.group(1), m_gh.group(2).removesuffix(".git")
-            page_meta["discovered_feeds"] = [f"https://github.com/{owner}/{repo}/releases.atom"]
+    # Tier 0a: Smart arXiv HTML5 full-paper fast-path (works for /abs/, /pdf/, /html/)
+    if ARXIV_URL_ID_RE.match(url.strip()):
+        ax_text, ax_title, ax_method, ax_meta = _extract_arxiv_paper(url, timeout=min(timeout, 15))
+        if len(ax_text) >= 200:
+            text = ax_text
+            title = ax_title
+            method = ax_method
+            if ax_meta:
+                page_meta = ax_meta
+
+    # Tier 0b: Clean GitHub raw README fast-path for root repo URLs
+    if not text:
+        gh_readme = _extract_github_readme(url, timeout=min(timeout, 10))
+        if len(gh_readme) >= 200:
+            text = gh_readme
+            method = "github_raw_readme"
+            m_gh = GITHUB_ROOT_REPO_RE.match(url.strip())
+            if m_gh:
+                owner, repo = m_gh.group(1), m_gh.group(2).removesuffix(".git")
+                page_meta["discovered_feeds"] = [f"https://github.com/{owner}/{repo}/releases.atom"]
 
     if not text and use_crawl4ai:
         c4_text = _extract_with_crawl4ai(url, timeout=timeout + 10)
@@ -498,22 +559,30 @@ def fetch_single_url(
             error = f"HTTP {status}"
         elif raw_bytes:
             ctype = hdrs.get("content-type", "").lower()
-            decoded = _decode_bytes(raw_bytes, hdrs)
-            raw_html_for_scan = decoded[:60000]
-            if "text/plain" in ctype or "markdown" in ctype:
-                text = decoded.strip()
-                method = "raw_text"
-            elif "html" in ctype or "xml" in ctype or "<html" in decoded[:500].lower():
-                page_meta = _extract_page_metadata(decoded, final_url or url)
-                traf = _extract_with_trafilatura(decoded, url)
-                if len(traf) >= 250:
-                    text = traf
-                    method = "trafilatura"
+            if "application/pdf" in ctype or url.lower().split("?")[0].endswith(".pdf"):
+                pdf_text = _extract_pdf_bytes(raw_bytes)
+                if len(pdf_text) >= 200:
+                    text = pdf_text
+                    method = "pdf_local"
                 else:
-                    title, bs_text = _extract_with_bs4(decoded)
-                    if len(bs_text) >= 200:
-                        text = bs_text
-                        method = "bs4_semantic"
+                    error = "PDF extraction unavailable locally (install optional pypdf/pymupdf or use Jina fallback)"
+            else:
+                decoded = _decode_bytes(raw_bytes, hdrs)
+                raw_html_for_scan = decoded[:60000]
+                if "text/plain" in ctype or "markdown" in ctype:
+                    text = decoded.strip()
+                    method = "raw_text"
+                elif "html" in ctype or "xml" in ctype or "<html" in decoded[:500].lower():
+                    page_meta = _extract_page_metadata(decoded, final_url or url)
+                    traf = _extract_with_trafilatura(decoded, url)
+                    if len(traf) >= 250:
+                        text = traf
+                        method = "trafilatura"
+                    else:
+                        title, bs_text = _extract_with_bs4(decoded)
+                        if len(bs_text) >= 200:
+                            text = bs_text
+                            method = "bs4_semantic"
 
     # Tier 4 fallback: Jina Reader (skipped if SSRF blocked or explicitly disabled)
     if len(text) < 250 and allow_jina and not error.startswith("SSRF_BLOCKED"):

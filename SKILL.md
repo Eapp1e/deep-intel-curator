@@ -59,11 +59,12 @@ Replace `<SKILL_DIR>` with this skill's directory path and `<RUN_DIR>` with the
 run path returned by Stage 0.
 
 ### Stage 0 — Temporal Anchor, Domain & Intent Initialization
-1. Inspect `./resources/profile.yaml` if custom preferences exist.
+1. Inspect effective profile & L1 adapters (`python "<SKILL_DIR>/scripts/registry_cli.py" profile`).
 2. Initialize a persistent run directory (`--domain auto` automatically selects
    `universal` dynamic-discovery mode for any general field — finance, medicine,
    law, consumer goods, design, humanities, business — or activates an optional
-   hot-domain accelerator pack such as `tech_ai_coding` for AI/tech/academic/coding):
+   hot-domain accelerator pack such as `tech_ai_coding` for AI/tech/academic/coding;
+   omitting `--mode` / `--languages` inherits `resources/profile.yaml` defaults):
    ```bash
    python "<SKILL_DIR>/scripts/ledger.py" init --topic "<TOPIC>" --mode "<MODE>" --intent "<INTENT>" --domain auto --out-dir "<WORK_DIR>/runs"
    ```
@@ -132,14 +133,17 @@ run path returned by Stage 0.
   ```
 
 ### Stage 3 — Fulltext Extraction & Batched LLM Grading
-1. **Fulltext Extraction**: Download clean Markdown into `<RUN_DIR>/fulltexts/`:
+1. **Fulltext Extraction**: Download clean Markdown into `<RUN_DIR>/fulltexts/`
+   (auto-upgrades arXiv `/abs/` & `/pdf/` to full HTML5 papers, GitHub repos to
+   raw READMEs, extracts RSS feeds & publication dates, and guards against SSRF/injection):
    ```bash
    python "<SKILL_DIR>/scripts/fetcher.py" fetch --run-dir "<RUN_DIR>"
    ```
 2. **Stage 3b (LLM Semantic Grading, 0–50)**: Read [scoring-rubric.md](./references/scoring-rubric.md),
-   inspect extracted fulltexts in batches of **5–8 files** (prevents context degradation),
-   and log structured Evidence Cards (`E1`, `E2`, ...):
+   pull archetype-balanced batches of **5–8 ungraded files** via `next-batch`
+   (prevents context degradation), and log structured Evidence Cards (`E1`, `E2`, ...):
    ```bash
+   python "<SKILL_DIR>/scripts/ledger.py" next-batch --run-dir "<RUN_DIR>" --size 6
    python "<SKILL_DIR>/scripts/ledger.py" add-evidence --run-dir "<RUN_DIR>" --file "<CARDS_BATCH.json>"
    ```
 
@@ -196,7 +200,11 @@ python "<SKILL_DIR>/scripts/gate_check.py" --stage coverage --run-dir "<RUN_DIR>
 
 ---
 
-## Resuming After Context Compaction
+## Resuming After Context Compaction & Workspace Audits
 
-Always run `python "<SKILL_DIR>/scripts/ledger.py" status --run-dir "<RUN_DIR>"`
-to recover exact stage progress, counts, and next action from disk state.
+- Recover exact stage progress and next action from disk:
+  `python "<SKILL_DIR>/scripts/ledger.py" status --run-dir "<RUN_DIR>"`
+- List all historical runs in a workspace:
+  `python "<SKILL_DIR>/scripts/ledger.py" list-runs --out-dir "<WORK_DIR>/runs"`
+- Verify JSONL / fulltext integrity before shipping:
+  `python "<SKILL_DIR>/scripts/ledger.py" verify-integrity --run-dir "<RUN_DIR>"`

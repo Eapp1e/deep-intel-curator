@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import math
+import os
 import re
 import sys
 from datetime import datetime, timezone
@@ -223,26 +224,35 @@ def read_json(path: Path, default: Any = None) -> Any:
 
 def write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, path)
 
 
-def read_jsonl(path: Path) -> list[dict[str, Any]]:
+def read_jsonl(path: Path, *, strict: bool = False) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     rows: list[dict[str, Any]] = []
     with path.open("r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
-            if line:
+            if not line:
+                continue
+            try:
                 rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                if strict:
+                    raise
     return rows
 
 
 def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as f:
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    with tmp_path.open("w", encoding="utf-8") as f:
         for row in rows:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    os.replace(tmp_path, path)
 
 
 def append_jsonl(path: Path, row: dict[str, Any]) -> None:
@@ -276,6 +286,29 @@ def save_yaml(path: Path, data: Any) -> None:
 # ---------------------------------------------------------------------------
 # Universal Domain Pack Detection & Dynamic Source Matrix Loader
 # ---------------------------------------------------------------------------
+
+def load_profile(profile_path: Path = RESOURCES_DIR / "profile.yaml") -> dict[str, Any]:
+    data = load_yaml(profile_path, {}) or {}
+    return data if isinstance(data, dict) else {}
+
+
+def resolve_feed_url(feed_url: str, profile: dict[str, Any] | None = None) -> str:
+    """Resolve standard http(s) feed URLs or `rsshub://path` shorthand via env/profile."""
+    raw = str(feed_url or "").strip()
+    if not raw:
+        return ""
+    if raw.lower().startswith("rsshub://"):
+        route = raw[len("rsshub://"):].lstrip("/")
+        prof = profile if profile is not None else load_profile()
+        base = (
+            os.environ.get("RSSHUB_BASE_URL", "").strip()
+            or str((prof.get("integrations") or {}).get("rsshub_base_url") or "").strip()
+        ).rstrip("/")
+        if not base:
+            return ""
+        return f"{base}/{route}"
+    return raw
+
 
 def list_domain_packs(packs_dir: Path = DOMAIN_PACKS_DIR) -> dict[str, dict[str, Any]]:
     packs: dict[str, dict[str, Any]] = {}

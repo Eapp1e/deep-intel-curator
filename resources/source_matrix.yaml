@@ -214,8 +214,8 @@ platforms:
 # Universal domain-agnostic fallback intent bundles (augmented dynamically by <RUN_DIR>/discovered_sources.json)
 intent_bundles:
   general:
-    description: "Universal balanced sweep combining run-discovered domain authorities with bilingual cross-domain hubs."
-    channel_a: ["rss"]
+    description: "Universal balanced sweep combining OpenAlex peer-reviewed works, run-discovered authorities, and bilingual hubs."
+    channel_a: ["openalex", "rss"]
     channel_b_sites:
       en: ["site:reuters.com OR site:ft.com", "site:reddit.com"]
       zh: ["site:zhihu.com", "site:xiaohongshu.com", "site:caixin.com OR site:mp.weixin.qq.com"]
@@ -228,8 +228,8 @@ intent_bundles:
       zh: ["site:zhihu.com", "site:xiaohongshu.com", "site:bilibili.com"]
 
   research_papers:
-    description: "Tracking academic journals, official guidelines, whitepapers, and verifiable empirical data in any discipline."
-    channel_a: ["rss"]
+    description: "Tracking peer-reviewed journals, official guidelines, whitepapers, and verifiable empirical data in any discipline."
+    channel_a: ["openalex", "rss"]
     channel_b_sites:
       en: ["site:doi.org OR site:scholar.google.com OR site:nature.com OR site:science.org"]
       zh: ["site:zhihu.com", "site:mp.weixin.qq.com"]

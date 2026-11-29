@@ -1054,12 +1054,12 @@ def test_func_round4_export_brief_and_cross_run_diff(tmp_path: Path) -> None:
     d2 = Path(json.loads(r2.stdout)["run_dir"])
 
     assert _run_cli("ledger.py", "add-evidence", "--run-dir", str(d1), "--json", json.dumps([
-        {"url": "https://arxiv.org/abs/2611.00001", "title": "Paper A", "perspective": "primary_official", "source_role": "primary", "rule_score": 38, "information_gain": 16, "evidence_rigor": 13, "depth_actionability": 13, "key_facts": ["Fact A"]},
-        {"url": "https://old-site.org/post", "title": "Old Story", "perspective": "domain_analysis", "source_role": "secondary", "rule_score": 30, "information_gain": 14, "evidence_rigor": 12, "depth_actionability": 12},
+        {"url": "https://arxiv.org/abs/2611.00001", "title": "Paper A", "perspective": "primary_official", "source_role": "primary", "fulltext_read": True, "rule_score": 38, "information_gain": 16, "evidence_rigor": 13, "depth_actionability": 13, "key_facts": ["Fact A"]},
+        {"url": "https://old-site.org/post", "title": "Old Story", "perspective": "domain_analysis", "source_role": "secondary", "fulltext_read": True, "rule_score": 30, "information_gain": 14, "evidence_rigor": 12, "depth_actionability": 12},
     ])).returncode == 0
     assert _run_cli("ledger.py", "add-evidence", "--run-dir", str(d2), "--json", json.dumps([
-        {"url": "https://arxiv.org/abs/2611.00001", "title": "Paper A", "perspective": "primary_official", "source_role": "primary", "rule_score": 40, "information_gain": 18, "evidence_rigor": 14, "depth_actionability": 14, "key_facts": ["Fact A upgraded"], "limitations": "Synthetic eval only"},
-        {"url": "https://github.com/neworg/hot-tool", "title": "New Hot Tool", "perspective": "counterevidence", "source_role": "counterevidence", "rule_score": 42, "information_gain": 18, "evidence_rigor": 14, "depth_actionability": 14, "key_facts": ["Real failure case"], "injection_warning": True},
+        {"url": "https://arxiv.org/abs/2611.00001", "title": "Paper A", "perspective": "primary_official", "source_role": "primary", "fulltext_read": True, "rule_score": 40, "information_gain": 18, "evidence_rigor": 14, "depth_actionability": 14, "key_facts": ["Fact A upgraded"], "limitations": "Synthetic eval only"},
+        {"url": "https://github.com/neworg/hot-tool", "title": "New Hot Tool", "perspective": "counterevidence", "source_role": "counterevidence", "fulltext_read": True, "rule_score": 42, "information_gain": 18, "evidence_rigor": 14, "depth_actionability": 14, "key_facts": ["Real failure case"], "injection_warning": True},
     ])).returncode == 0
 
     r_br = _run_cli("ledger.py", "export-brief", "--run-dir", str(d2))
@@ -1105,3 +1105,112 @@ def test_func_round5_visualizer_csv_export_perspective_and_discovered_strip(tmp_
     assert 'id="back-top"' in html_text
     assert "动态寻源 (2)" in html_text
     assert "sca.coffee" in html_text
+
+
+def test_evo10_profile_defaults_and_rsshub_shorthand(tmp_path: Path) -> None:
+    """Round 1: Verify profile.yaml defaults, rsshub:// resolution, and registry_cli profile."""
+    from _common import resolve_feed_url
+
+    assert resolve_feed_url("rsshub://zhihu/hotlist", {"integrations": {"rsshub_base_url": "https://rss.example.org/"}}) == "https://rss.example.org/zhihu/hotlist"
+    assert resolve_feed_url("rsshub://zhihu/hotlist", {"integrations": {"rsshub_base_url": ""}}) == ""
+    assert _run_cli("registry_cli.py", "profile").returncode == 0
+
+    custom_p = tmp_path / "custom_profile.yaml"
+    custom_p.write_text("default_mode: radar\ndefault_domain: universal\ndefault_languages:\n  - en\n", encoding="utf-8")
+    r_i = _run_cli("ledger.py", "init", "--topic", "AI Test", "--profile", str(custom_p), "--out-dir", str(tmp_path))
+    assert r_i.returncode == 0
+    m = json.loads(r_i.stdout)
+    assert m["mode"] == "radar" and m["domain_pack"] == "universal" and m["languages"] == ["en"]
+
+
+def test_evo10_examples_contracts_valid(tmp_path: Path) -> None:
+    """Round 2: Verify all shipped examples/*.json validate cleanly against ledger.py."""
+    examples_dir = SCRIPTS_DIR.parent / "examples"
+    r = _run_cli("ledger.py", "init", "--topic", "AI Agent Memory", "--mode", "deep-dive", "--out-dir", str(tmp_path))
+    rd = Path(json.loads(r.stdout)["run_dir"])
+    assert _run_cli("ledger.py", "register-sources", "--run-dir", str(rd), "--file", str(examples_dir / "sample_discovered_sources.json")).returncode == 0
+    assert _run_cli("ledger.py", "plan", "--run-dir", str(rd), "--file", str(examples_dir / "sample_plan.json")).returncode == 0
+    assert _run_cli("ledger.py", "add-evidence", "--run-dir", str(rd), "--file", str(examples_dir / "sample_evidence_cards.json")).returncode == 0
+
+
+def test_evo10_arxiv_url_and_openalex_abstract() -> None:
+    """Rounds 3 & 4: Verify arXiv PDF/HTML pattern matching and OpenAlex inverted-index abstract reconstruction."""
+    from fetcher import ARXIV_URL_ID_RE
+    from harvester import _reconstruct_openalex_abstract
+
+    assert ARXIV_URL_ID_RE.match("https://arxiv.org/pdf/2501.12948v1.pdf").group(1) == "2501.12948v1"
+    assert ARXIV_URL_ID_RE.match("https://arxiv.org/abs/2611.00123").group(1) == "2611.00123"
+    inv = {"Clinical": [0], "trial": [1], "demonstrated": [2], "sustained": [3], "efficacy.": [4]}
+    assert _reconstruct_openalex_abstract(inv) == "Clinical trial demonstrated sustained efficacy."
+
+
+def test_evo10_atomic_jsonl_corrupt_recovery_list_runs_and_integrity(tmp_path: Path) -> None:
+    """Round 5: Verify corrupt JSONL recovery, list-runs, and verify-integrity detection."""
+    r = _run_cli("ledger.py", "init", "--topic", "GLP-1 Trials", "--mode", "radar", "--out-dir", str(tmp_path))
+    rd = Path(json.loads(r.stdout)["run_dir"])
+
+    lr = json.loads(_run_cli("ledger.py", "list-runs", "--out-dir", str(tmp_path)).stdout)
+    assert lr["total_runs"] == 1 and lr["runs"][0]["domain_pack"] == "universal"
+
+    (rd / "raw_items.jsonl").write_text(
+        json.dumps({"source_id": "s1", "raw_url": "https://who.int/a", "domain": "who.int", "title": "WHO Guideline", "channels_seen": ["web"], "perspectives_seen": ["primary_official"], "stream_ranks": {"web:primary_official": 1}})
+        + "\n{\"broken_trailing_crash\n",
+        encoding="utf-8",
+    )
+    r_vi = _run_cli("ledger.py", "verify-integrity", "--run-dir", str(rd))
+    assert r_vi.returncode == 1 and "raw_items.jsonl" in json.loads(r_vi.stdout)["corrupt_jsonl_lines"]
+    r_sc = _run_cli("scorer.py", "score", "--run-dir", str(rd))
+    assert r_sc.returncode == 0 and json.loads(r_sc.stdout)["scored_unique_count"] == 1
+
+
+def test_evo10_next_batch_archetype_interleaving(tmp_path: Path) -> None:
+    """Rounds 6 & 8: Verify next-batch interleaves across archetypes instead of returning one platform back-to-back."""
+    r = _run_cli("ledger.py", "init", "--topic", "AI Coding Agent", "--mode", "radar", "--out-dir", str(tmp_path))
+    rd = Path(json.loads(r.stdout)["run_dir"])
+    items = [
+        {"url": f"https://github.com/org{i}/repo{i}", "title": f"GitHub Tool {i}", "perspective": "primary_official", "engagement": {"stars": 50000 - i * 100}}
+        for i in range(1, 5)
+    ] + [
+        {"url": "https://arxiv.org/abs/2611.40001", "title": "Primary Paper 1", "perspective": "primary_official"},
+        {"url": "https://simonwillison.net/2026/Nov/test/", "title": "Editorial Post 1", "perspective": "domain_analysis"},
+        {"url": "https://linux.do/t/topic/77777", "title": "社区深度实测讨论", "perspective": "community_feedback"},
+    ]
+    assert _run_cli("ledger.py", "ingest", "--run-dir", str(rd), "--json", json.dumps(items)).returncode == 0
+    assert _run_cli("scorer.py", "score", "--run-dir", str(rd)).returncode == 0
+
+    nb = json.loads(_run_cli("ledger.py", "next-batch", "--run-dir", str(rd), "--size", "4").stdout)
+    arches = [b["archetype"] for b in nb["batch"]]
+    assert len(set(arches)) == 4
+
+
+def test_evo10_rubric_rigor_cap_and_sa_key_facts_gate(tmp_path: Path) -> None:
+    """Round 7: Verify snippet-only rigor cap (<=8), S/A key_facts enforcement, and score-compression warning."""
+    r = _run_cli("ledger.py", "init", "--topic", "Macro Gold Policy", "--mode", "radar", "--out-dir", str(tmp_path))
+    rd = Path(json.loads(r.stdout)["run_dir"])
+    r_ev = _run_cli("ledger.py", "add-evidence", "--run-dir", str(rd), "--json", json.dumps([
+        {
+            "url": f"https://pub-{i}.org/a", "title": f"Report {i}", "perspective": "primary_official", "source_role": "primary",
+            "fulltext_read": False, "rule_score": 40, "information_gain": 16, "evidence_rigor": 15, "depth_actionability": 14,
+            "key_facts": [] if i == 1 else [f"Concrete stat {i}"],
+        }
+        for i in range(1, 7)
+    ]))
+    ev_out = json.loads(r_ev.stdout)
+    assert any("auto-capped evidence_rigor" in w for w in ev_out["warnings"])
+    saved = [json.loads(l) for l in (rd / "evidence_cards.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert all(c["semantic_breakdown"]["evidence_rigor"] == 8.0 for c in saved)
+
+    cov = json.loads(_run_cli("gate_check.py", "--stage", "coverage", "--run-dir", str(rd)).stdout)
+    assert any(f["check"] == "sa_key_facts_populated" for f in cov["failures"])
+    assert any("Score compression" in w for w in cov["calibration_warnings"])
+
+
+def test_evo10_visualizer_empty_and_copy_cite(tmp_path: Path) -> None:
+    """Round 9: Verify empty-run rendering without NaN and copyCite() hook."""
+    r = _run_cli("ledger.py", "init", "--topic", "Empty Run", "--mode", "radar", "--out-dir", str(tmp_path))
+    rd = Path(json.loads(r.stdout)["run_dir"])
+    r_v = _run_cli("visualizer.py", "render", "--run-dir", str(rd), "--style", "mono", "--theme", "dark")
+    assert r_v.returncode == 0, r_v.stderr
+    html_txt = (rd / "report_visual.html").read_text(encoding="utf-8")
+    assert "NaN" not in html_txt and "Infinity" not in html_txt
+    assert "function copyCite(" in html_txt

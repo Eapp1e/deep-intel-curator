@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import os
 import time
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -37,11 +38,13 @@ from _common import (
     extract_domain,
     list_domain_packs,
     load_effective_source_matrix,
+    load_profile,
     load_yaml,
     now_utc_iso,
     parse_date_utc,
     read_json,
     read_jsonl,
+    resolve_feed_url,
     save_yaml,
 )
 from harvester import HEADERS as HARVESTER_HEADERS, _parse_feed_xml
@@ -76,6 +79,29 @@ def _resolve_pack_and_dir(
         if not topic and man.get("topic"):
             topic = str(man["topic"])
     return detect_domain_pack(topic, "auto"), run_dir
+
+
+def cmd_profile(args: argparse.Namespace) -> int:
+    """Inspect active profile.yaml preferences & L1 optional integration status (redacts secrets)."""
+    prof = load_profile(Path(args.profile)) if args.profile else load_profile()
+    integ = prof.get("integrations") or {}
+    env_checks = {
+        "SEARXNG_URL": bool(os.environ.get("SEARXNG_URL", "").strip()),
+        "TAVILY_API_KEY": bool(os.environ.get("TAVILY_API_KEY", "").strip()),
+        "EXA_API_KEY": bool(os.environ.get("EXA_API_KEY", "").strip()),
+        "BRAVE_API_KEY": bool(os.environ.get("BRAVE_API_KEY", "").strip()),
+        "GITHUB_TOKEN": bool((os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()),
+        "RSSHUB_BASE_URL": bool(os.environ.get("RSSHUB_BASE_URL", "").strip() or str(integ.get("rsshub_base_url") or "").strip()),
+    }
+    print(json.dumps({
+        "default_mode": prof.get("default_mode", "deep-dive"),
+        "default_domain": prof.get("default_domain", "auto"),
+        "default_languages": prof.get("default_languages", ["zh", "en"]),
+        "report_language": prof.get("report_language", "zh-CN"),
+        "blocked_domains_count": len(prof.get("blocked_domains") or []),
+        "integrations_configured": env_checks,
+    }, ensure_ascii=False, indent=2))
+    return 0
 
 
 def cmd_packs(args: argparse.Namespace) -> int:
@@ -679,6 +705,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     ppk = sub.add_parser("packs", help="List available optional hot-domain accelerator packs")
     ppk.set_defaults(func=cmd_packs)
+
+    ppr = sub.add_parser("profile", help="Inspect effective profile.yaml preferences & L1 adapter readiness")
+    ppr.add_argument("--profile", help="Optional custom profile.yaml path")
+    ppr.set_defaults(func=cmd_profile)
 
     pdp = sub.add_parser("discover-plan", help="Stage 1a: Generate domain-agnostic meta-queries to discover authoritative sources for ANY field")
     pdp.add_argument("--topic", required=True, help="Topic in Chinese or primary language")

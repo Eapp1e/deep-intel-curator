@@ -41,7 +41,7 @@ Asking an AI agent directly to "search and summarize topic X" often leads to two
 ```mermaid
 flowchart TD
     S0["Stage 0: Temporal Anchor & Profile"] --> S1["Stage 1: 5-Perspective Query Matrix (ledger.py plan)"]
-    S1 --> S2A["Channel A: Zero-Key Vertical Harvester\n(HN / arXiv / GitHub / Reddit / V2EX / Juejin / RSS)"]
+    S1 --> S2A["Channel A: Zero-Key Multi-Source Harvester\n(OpenAlex / HN / arXiv / GitHub / Reddit / V2EX / Juejin / RSS)"]
     S1 --> S2B["Channel B: Bilingual Open Web Search\n(Host Web Search / Parallel Subagents)"]
     S2A --> INGEST["ledger.py ingest: Canonical DOI/arXiv/URL Merge"]
     S2B --> INGEST
@@ -137,24 +137,28 @@ python scripts/harvester.py harvest --query "AI agent memory" --zh-query "AI 智
 python scripts/scorer.py score --run-dir runs/<run_id>
 python scripts/gate_check.py --stage breadth --run-dir runs/<run_id>
 
-# 5. Extract clean fulltext Markdown + RSS/date auto-discovery + SSRF/injection defense
+# 5. Extract clean fulltext Markdown (incl. arXiv HTML5 fast-path, PDF/RSS/date discovery & SSRF/injection defense)
 python scripts/fetcher.py fetch --run-dir runs/<run_id>
 
-# 6. Log Stage 3b graded evidence cards & run Gate 2 (Coverage Gate)
+# 6. Fetch archetype-balanced grading batches, log Stage 3b evidence cards & run Gate 2 (Coverage Gate)
+python scripts/ledger.py next-batch --run-dir runs/<run_id> --size 6 --include-preview
 python scripts/ledger.py add-evidence --run-dir runs/<run_id> --file examples/sample_evidence_cards.json
 python scripts/gate_check.py --stage coverage --run-dir runs/<run_id>
 
-# 7. Export bibliography + synthesis brief & run Gate 3 (Report Audit Gate)
+# 7. Export bibliography + synthesis brief, verify ledger integrity & run Gate 3 (Report Audit Gate)
 python scripts/ledger.py export-bib --run-dir runs/<run_id> --out runs/<run_id>/bib_appendix.md
 python scripts/ledger.py export-brief --run-dir runs/<run_id> --out runs/<run_id>/synthesis_brief.md
+python scripts/ledger.py verify-integrity --run-dir runs/<run_id>
 python scripts/gate_check.py --stage report --run-dir runs/<run_id> --report runs/<run_id>/report.md
 
-# 8. (Optional) Generate minimalist 5-theme visual HTML report (offline CSV export & PDF print ready)
+# 8. (Optional) Generate minimalist 5-theme visual HTML report (1-click Markdown cite, offline CSV & PDF print)
 python scripts/visualizer.py render --run-dir runs/<run_id> --style paper --theme system
 
-# 9. Nominate new domains (with auto-detected RSS feeds), health-check feeds, diff runs & export OPML 2.0
+# 9. Nominate new domains (with auto-detected RSS feeds), health-check feeds, list/diff runs & export OPML 2.0
+python scripts/registry_cli.py profile
 python scripts/registry_cli.py nominate --run-dir runs/<run_id>
 python scripts/registry_cli.py health-check
+python scripts/ledger.py list-runs --runs-root runs
 python scripts/ledger.py diff --old runs/<prev_run_id> --new runs/<run_id> --format md
 python scripts/registry_cli.py export-opml --out curated_sources.opml
 ```
@@ -165,7 +169,7 @@ python scripts/registry_cli.py export-opml --out curated_sources.opml
 
 | Tier | Configuration | Capabilities |
 | :--- | :--- | :--- |
-| **L0 — Zero Config** *(default)* | No API keys needed | Host agent web search + keyless HN / arXiv / GitHub / Reddit / V2EX / Juejin / Dev.to / built-in RSS & Atom + `BeautifulSoup` / `trafilatura` / Jina Reader fallback |
+| **L0 — Zero Config** *(default)* | No API keys needed | Host agent web search + keyless **OpenAlex** (250M+ all-domain scholarly works) / HN / arXiv / GitHub / Reddit / V2EX / Juejin / Dev.to / built-in RSS & Atom (`rsshub://` supported via `profile.yaml`) + arXiv HTML5 / `BeautifulSoup` / `trafilatura` / Jina Reader fallback |
 | **L1 — Optional Env Adapters** | Set any of `SEARXNG_URL`, `TAVILY_API_KEY`, `EXA_API_KEY`, `BRAVE_API_KEY`, `GITHUB_TOKEN`; optional `crawl4ai` (`--use-crawl4ai`) | Automatically enabled by `harvester.py --channels default` for higher recall and deeper extraction |
 | **L2 — Ecosystem Integrations** | Standard RSS/OPML & host-level MCP servers | Import/export OPML 2.0 with **Folo** / **RSSHub**; optionally pair with external MCP servers (e.g. **Firecrawl**, **TrendRadar**) |
 
