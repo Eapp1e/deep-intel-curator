@@ -1242,8 +1242,8 @@ def test_visualizer_fluid_layout_content_focus_and_brand_favicon(tmp_path: Path)
     r = _run_cli("ledger.py", "init", "--topic", "Focus UI Test", "--mode", "deep-dive", "--anchor-date", "2026-11-29", "--out-dir", str(tmp_path))
     rd = Path(json.loads(r.stdout)["run_dir"])
     assert _run_cli("ledger.py", "add-evidence", "--run-dir", str(rd), "--json", json.dumps([{
-        "url": "https://example.org/a", "title": "Primary Study", "perspective": "primary_official",
-        "source_role": "primary", "fulltext_read": True, "rule_score": 40,
+        "url": "https://example.org/a", "title": "Primary Study", "published_at": "2026-11-25",
+        "perspective": "primary_official", "source_role": "primary", "fulltext_read": True, "rule_score": 40,
         "information_gain": 17, "evidence_rigor": 14, "depth_actionability": 14, "key_facts": ["Fact 1"],
     }])).returncode == 0
     (rd / "report.md").write_text(sample_md, encoding="utf-8")
@@ -1258,8 +1258,20 @@ def test_visualizer_fluid_layout_content_focus_and_brand_favicon(tmp_path: Path)
     assert '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,' in html_txt
     assert "%23E05536" in html_txt
     # Viewport-adaptive fluid typography & wide container for large displays
-    assert "font-size: clamp(" in html_txt
-    assert "max-width: min(90vw, 1920px);" in html_txt
+    assert "--base-fs: clamp(" in html_txt
+    assert "--page-max: min(90vw, 1920px);" in html_txt
+    # Interactive Page Size adjuster (narrow/wide/full), Left/Right TOC swap, and 1-click TOC collapse
+    assert 'id="page-size-btn"' in html_txt and "function cyclePageWidth()" in html_txt
+    assert 'id="toc-side-btn"' in html_txt and "function toggleTocSide()" in html_txt
+    assert 'id="toc-collapse-btn"' in html_txt and "function toggleTocCollapse()" in html_txt
+    assert 'id="toc-toggle-top"' in html_txt
+    # Dedicated Visual Analytics tab (`图表`) with quadrant scatter, timeline, heatmap, and leaderboard
+    assert '<section id="view-visuals"' in html_txt
+    assert 'aria-label="Rule vs Semantic Score Quadrant"' in html_txt
+    assert 'aria-label="Publication Timeline"' in html_txt
+    assert 'aria-label="Perspective by Archetype Matrix"' in html_txt
+    assert 'aria-label="Source Family Leaderboard"' in html_txt
+    assert "function filterByMatrix(" in html_txt
     # Report view is focused: no pipeline HOPS/metrics strip or moved appendix inside #view-report
     rep_start = html_txt.index('<section id="view-report"')
     rep_end = html_txt.index('</section>', rep_start)

@@ -4,12 +4,15 @@
 Transforms a verified deep-intel-curator run directory into a clean, zero-CDN,
 100% offline editorial web report (`report_visual.html`):
 
-- Viewport-adaptive fluid typography & spacious layout (scales cleanly from mobile & laptop to 27"+ QHD/4K displays)
-- Content-first default Report view (pipeline stats, charts, bibliography appendices, and audit logs live in dedicated tabs)
-- Embedded custom Deep Intel Curator geometric SVG brand icon & browser tab favicon
+- Viewport-adaptive fluid typography with 1-click Page Size switcher (标准 / 宽屏 / 铺满)
+- Content-first Report view with Left/Right switchable & 1-click collapsible outline TOC
+- Dedicated Visual Analytics tab (`图表`): Rule-vs-Semantic Quadrant Scatter, 5-Axis Perspective Radar,
+  Archetype Proportional Ring, 5x4 Perspective x Archetype Heatmap, Publication Timeline Histogram,
+  Screening Funnel, Top-12 Stacked Score Breakdown, and Source Family Leaderboard Table
+- Embedded custom Deep Intel Curator geometric SVG brand icon & offline browser tab favicon
 - 5 curated editorial themes: paper | swiss | nordic | sepia | mono (WCAG AA across Light & Dark)
 - Icon-only 3-way appearance control (Sun / Moon / System) with prefers-color-scheme sync
-- Minimalist Tufte-style SVG visualizations, floating [E#] citation previews, 1-click Markdown copy, and offline CSV export
+- Floating [E#] citation previews, 1-click Markdown copy, `/` search shortcut, and offline CSV export
 - Strict XSS escaping, safe JSON embedding, and http/https URL allowlist
 """
 from __future__ import annotations
@@ -19,6 +22,7 @@ import html
 import json
 import math
 import re
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -160,7 +164,6 @@ def split_report_and_appendix(md_text: str) -> tuple[str, str]:
                 in_appendix = bool(APPENDIX_HEADING_RE.match(heading_clean))
         (app_lines if in_appendix else main_lines).append(line)
 
-    # Trim dangling horizontal rules left right before a split appendix section
     while main_lines and (not main_lines[-1].strip() or re.fullmatch(r"-{3,}|\*{3,}", main_lines[-1].strip())):
         main_lines.pop()
 
@@ -168,7 +171,7 @@ def split_report_and_appendix(md_text: str) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Minimalist Tufte-Style Pure Inline SVG Visualizations (Zero Gradients)
+# Minimalist Tufte-Style Pure Inline SVG Visualizations (Zero CDN / Zero Gradients)
 # ---------------------------------------------------------------------------
 
 def _svg_screening_flow(stages: list[tuple[str, int]]) -> str:
@@ -187,8 +190,8 @@ def _svg_screening_flow(stages: list[tuple[str, int]]) -> str:
         opacity = "0.92" if idx == len(stages) - 1 else f"{0.22 + idx * 0.16:.2f}"
         parts.append(
             f'<text x="{bar_x - 14}" y="{y + 12}" text-anchor="end" class="svg-label">{_esc(label)}</text>'
-            f'<rect x="{bar_x}" y="{y + 5}" width="{bar_w}" height="6" rx="2" fill="var(--surface)"/>'
-            f'<rect x="{bar_x}" y="{y + 5}" width="{bw:.1f}" height="6" rx="2" fill="{fill}" opacity="{opacity}"/>'
+            f'<rect x="{bar_x}" y="{y + 5}" width="{bar_w}" height="7" rx="2" fill="var(--surface)"/>'
+            f'<rect x="{bar_x}" y="{y + 5}" width="{bw:.1f}" height="7" rx="2" fill="{fill}" opacity="{opacity}"/>'
             f'<text x="{bar_x + bar_w + 14}" y="{y + 12}" class="svg-num">{val}</text>'
             f'<text x="{w - 6}" y="{y + 12}" text-anchor="end" class="svg-muted">{pct}%</text>'
         )
@@ -196,31 +199,330 @@ def _svg_screening_flow(stages: list[tuple[str, int]]) -> str:
     return "\n".join(parts)
 
 
-def _svg_minimal_bars(rows: list[tuple[str, int]], aria_label: str, accent_last: bool = False) -> str:
-    total = sum(v for _, v in rows) or 1
-    max_v = max([v for _, v in rows] + [1])
-    w = 360
-    row_h = 28
-    h = 12 + len(rows) * row_h
-    bar_x = 88
-    bar_w = 192
+def _svg_archetype_donut(rows: list[tuple[str, int]]) -> str:
+    """Proportional donut ring + clean inline legend for the 4 universal source archetypes."""
+    total = sum(v for _, v in rows)
+    w, h = 420, 176
+    cx, cy, r = 84, 88, 56
+    circ = 2.0 * math.pi * r
+    palette = [
+        ("var(--accent)", "0.95"),
+        ("var(--ink)", "0.78"),
+        ("var(--ink)", "0.46"),
+        ("var(--ink)", "0.24"),
+    ]
 
-    parts = [f'<svg viewBox="0 0 {w} {h}" class="chart-svg" role="img" aria-label="{_esc(aria_label)}">']
+    parts = [
+        f'<svg viewBox="0 0 {w} {h}" class="chart-svg" role="img" aria-label="Source Archetype Breadth">',
+        f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="var(--surface)" stroke-width="18"/>',
+    ]
+    if total > 0:
+        offset = 0.0
+        for idx, (_, val) in enumerate(rows):
+            if val <= 0:
+                continue
+            seg = circ * (val / total)
+            stroke_c, op = palette[idx % len(palette)]
+            dash_seg = max(2.0, seg - 1.5)
+            parts.append(
+                f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{stroke_c}" '
+                f'stroke-opacity="{op}" stroke-width="18" '
+                f'stroke-dasharray="{dash_seg:.2f} {circ - dash_seg:.2f}" '
+                f'stroke-dashoffset="{-offset:.2f}" transform="rotate(-90 {cx} {cy})"/>'
+            )
+            offset += seg
+
+    parts.append(
+        f'<text x="{cx}" y="{cy - 2}" text-anchor="middle" class="svg-donut-num">{total}</text>'
+        f'<text x="{cx}" y="{cy + 16}" text-anchor="middle" class="svg-muted">有效信源</text>'
+    )
+
+    lx = 176
     for idx, (label, val) in enumerate(rows):
-        y = 8 + idx * row_h
-        bw = max(3.0, bar_w * (val / max_v)) if val > 0 else 0.0
-        pct = round(val / total * 100) if sum(v for _, v in rows) else 0
-        fill = "var(--accent)" if (accent_last and idx == len(rows) - 1) else "var(--ink)"
-        op = "0.85" if val > 0 else "0.18"
+        y = 38 + idx * 33
+        pct = round(val / total * 100) if total else 0
+        stroke_c, op = palette[idx % len(palette)]
         parts.append(
-            f'<text x="{bar_x - 10}" y="{y + 12}" text-anchor="end" class="svg-label">{_esc(label)}</text>'
-            f'<rect x="{bar_x}" y="{y + 5}" width="{bar_w}" height="5" rx="2" fill="var(--surface)"/>'
-            f'<rect x="{bar_x}" y="{y + 5}" width="{bw:.1f}" height="5" rx="2" fill="{fill}" opacity="{op}"/>'
-            f'<text x="{bar_x + bar_w + 10}" y="{y + 12}" class="svg-num">{val}</text>'
-            f'<text x="{w - 4}" y="{y + 12}" text-anchor="end" class="svg-muted">{pct}%</text>'
+            f'<rect x="{lx}" y="{y - 9}" width="10" height="10" rx="2" fill="{stroke_c}" opacity="{op}"/>'
+            f'<text x="{lx + 18}" y="{y}" class="svg-label">{_esc(label)}</text>'
+            f'<text x="{w - 50}" y="{y}" text-anchor="end" class="svg-num">{val}</text>'
+            f'<text x="{w - 8}" y="{y}" text-anchor="end" class="svg-muted">{pct}%</text>'
         )
     parts.append("</svg>")
     return "\n".join(parts)
+
+
+def _svg_perspective_radar(rows: list[tuple[str, int]]) -> str:
+    """Clean 5-axis editorial pentagon radar chart for orthogonal perspective coverage."""
+    n = len(rows) or 5
+    max_v = max([v for _, v in rows] + [1])
+    w, h = 420, 224
+    cx, cy, max_r = 210, 118, 76
+
+    def _pt(idx: int, frac: float) -> tuple[float, float]:
+        ang = -math.pi / 2.0 + idx * (2.0 * math.pi / n)
+        return cx + math.cos(ang) * max_r * frac, cy + math.sin(ang) * max_r * frac
+
+    parts = [f'<svg viewBox="0 0 {w} {h}" class="chart-svg" role="img" aria-label="Perspective Coverage">']
+    # Concentric grid polygons
+    for frac in (0.33, 0.66, 1.0):
+        pts = " ".join(f"{_pt(i, frac)[0]:.1f},{_pt(i, frac)[1]:.1f}" for i in range(n))
+        parts.append(f'<polygon points="{pts}" fill="none" stroke="var(--line)" stroke-width="1"/>')
+    # Axis spokes
+    for i in range(n):
+        x2, y2 = _pt(i, 1.0)
+        parts.append(f'<line x1="{cx}" y1="{cy}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="var(--line)" stroke-width="1"/>')
+
+    # Data polygon
+    if sum(v for _, v in rows) > 0:
+        dpts = []
+        for i, (_, val) in enumerate(rows):
+            frac = max(0.08, val / max_v) if val > 0 else 0.04
+            dpts.append(_pt(i, frac))
+        poly = " ".join(f"{x:.1f},{y:.1f}" for x, y in dpts)
+        parts.append(
+            f'<polygon points="{poly}" fill="var(--accent)" fill-opacity="0.16" '
+            f'stroke="var(--accent)" stroke-width="2"/>'
+        )
+        for x, y in dpts:
+            parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.5" fill="var(--accent)"/>')
+
+    # Axis labels + counts
+    for i, (label, val) in enumerate(rows):
+        ang = -math.pi / 2.0 + i * (2.0 * math.pi / n)
+        lx = cx + math.cos(ang) * (max_r + 22)
+        ly = cy + math.sin(ang) * (max_r + 20)
+        anchor = "middle"
+        if math.cos(ang) > 0.25:
+            anchor = "start"
+        elif math.cos(ang) < -0.25:
+            anchor = "end"
+        parts.append(
+            f'<text x="{lx:.1f}" y="{ly + 4:.1f}" text-anchor="{anchor}" class="svg-label">'
+            f'{_esc(label)} <tspan class="svg-num">({val})</tspan></text>'
+        )
+
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def _svg_score_quadrant(cards: list[dict[str, Any]]) -> str:
+    """Interactive Rule (0-50) vs Semantic (0-50) scatter plot with 70/85 grade diagonal lines."""
+    if not cards:
+        return '<p class="muted">暂无评分分布数据。</p>'
+
+    w, h = 680, 320
+    pl, pr, pt, pb = 54, 28, 22, 42
+    pw = w - pl - pr
+    ph = h - pt - pb
+
+    def _sx(rule_v: float) -> float:
+        return pl + (max(0.0, min(50.0, rule_v)) / 50.0) * pw
+
+    def _sy(sem_v: float) -> float:
+        return pt + ph - (max(0.0, min(50.0, sem_v)) / 50.0) * ph
+
+    parts = [
+        f'<svg viewBox="0 0 {w} {h}" class="chart-svg chart-wide" role="img" aria-label="Rule vs Semantic Score Quadrant">',
+        f'<rect x="{pl}" y="{pt}" width="{pw}" height="{ph}" fill="var(--surface)" fill-opacity="0.45" rx="3"/>',
+    ]
+
+    # Grid lines at 10, 20, 30, 40, 50
+    for tick in range(0, 51, 10):
+        tx = _sx(tick)
+        ty = _sy(tick)
+        parts.append(
+            f'<line x1="{tx:.1f}" y1="{pt}" x2="{tx:.1f}" y2="{pt + ph}" stroke="var(--line)" stroke-width="1"/>'
+            f'<text x="{tx:.1f}" y="{pt + ph + 16}" text-anchor="middle" class="svg-muted">{tick}</text>'
+            f'<line x1="{pl}" y1="{ty:.1f}" x2="{pl + pw}" y2="{ty:.1f}" stroke="var(--line)" stroke-width="1"/>'
+            f'<text x="{pl - 10}" y="{ty + 4:.1f}" text-anchor="end" class="svg-muted">{tick}</text>'
+        )
+
+    # Diagonal iso-score lines: rule + sem = 70 (A line) and 85 (S line)
+    for thresh, lbl, color in ((70.0, "A (70)", "var(--muted)"), (85.0, "S (85)", "var(--accent)")):
+        x1 = max(0.0, thresh - 50.0)
+        y1 = thresh - x1
+        x2 = min(50.0, thresh)
+        y2 = thresh - x2
+        parts.append(
+            f'<line x1="{_sx(x1):.1f}" y1="{_sy(y1):.1f}" x2="{_sx(x2):.1f}" y2="{_sy(y2):.1f}" '
+            f'stroke="{color}" stroke-dasharray="4 3" stroke-width="1.2" opacity="0.75"/>'
+            f'<text x="{_sx(x1) + 6:.1f}" y="{_sy(y1) + 12:.1f}" class="svg-muted" fill="{color}">{lbl}</text>'
+        )
+
+    # Axis titles
+    parts.append(
+        f'<text x="{pl + pw / 2:.1f}" y="{h - 6}" text-anchor="middle" class="svg-label">Python 规则初筛分 (0–50)</text>'
+        f'<text x="16" y="{pt + ph / 2:.1f}" text-anchor="middle" class="svg-label" '
+        f'transform="rotate(-90 16 {pt + ph / 2:.1f})">LLM 原文精读分 (0–50)</text>'
+    )
+
+    # Points with deterministic label de-collision so clustered scores stay legible
+    placed_labels: list[tuple[float, float]] = []
+    offsets = [(8.0, 3.5), (8.0, -7.5), (-26.0, 3.5), (-26.0, -7.5), (8.0, 12.5), (-26.0, 12.5), (14.0, -14.0)]
+    for c in sorted(cards, key=lambda item: (-float(item.get("total_score", 0)), str(item.get("evidence_id", "")))):
+        eid = str(c.get("evidence_id", ""))
+        grade = str(c.get("grade", "B"))
+        rsc = float(c.get("rule_score", 0))
+        ssc = float(c.get("semantic_score", 0))
+        cx = _sx(rsc)
+        cy = _sy(ssc)
+        if grade == "S":
+            fill, rad, op = "var(--accent)", 6.2, "0.95"
+        elif grade == "A":
+            fill, rad, op = "var(--ink)", 5.0, "0.82"
+        elif grade == "B":
+            fill, rad, op = "var(--muted)", 4.4, "0.70"
+        else:
+            fill, rad, op = "var(--muted)", 3.8, "0.35"
+
+        lx, ly = cx + 8.0, cy + 3.5
+        for dx, dy in offsets:
+            cand_x = min(pl + pw - 24.0, max(pl + 4.0, cx + dx))
+            cand_y = min(pt + ph - 4.0, max(pt + 11.0, cy + dy))
+            if all(abs(cand_x - px) > 24.0 or abs(cand_y - py) > 10.5 for px, py in placed_labels):
+                lx, ly = cand_x, cand_y
+                break
+        placed_labels.append((lx, ly))
+
+        parts.append(
+            f'<g class="svg-dot cite-ref" data-cite="{_esc(eid)}" onclick="jumpToCard(\'{_esc(eid)}\')">'
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{rad}" fill="{fill}" fill-opacity="{op}" stroke="var(--bg)" stroke-width="1.3"/>'
+            f'<text x="{lx:.1f}" y="{ly:.1f}" class="svg-dot-lbl">{_esc(eid)}</text>'
+            f'</g>'
+        )
+
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def _svg_timeline_bars(cards: list[dict[str, Any]]) -> str:
+    """Publication timeline histogram across valid cards (grouped by YYYY-MM or YYYY-MM-DD)."""
+    valid = [c for c in cards if c.get("grade") != "DROP"]
+    dates = [str(c.get("published_at") or "").strip() for c in valid]
+    iso_dates = [d[:10] for d in dates if re.match(r"^\d{4}-\d{2}-\d{2}", d)]
+    if not iso_dates:
+        return '<p class="muted">暂无可解析的发布日期记录。</p>'
+
+    months = {d[:7] for d in iso_dates}
+    if len(months) <= 2:
+        counts = Counter(iso_dates)
+        granularity = "按日分布"
+    else:
+        counts = Counter(d[:7] for d in iso_dates)
+        granularity = "按月分布"
+
+    buckets = sorted(counts.items())[-14:]
+    max_v = max(v for _, v in buckets) or 1
+    w, h = 680, 190
+    pl, pr, pt, pb = 34, 18, 26, 46
+    pw = w - pl - pr
+    ph = h - pt - pb
+    slot = pw / max(1, len(buckets))
+    bw = min(34.0, max(10.0, slot * 0.6))
+
+    parts = [
+        f'<svg viewBox="0 0 {w} {h}" class="chart-svg chart-wide" role="img" aria-label="Publication Timeline">',
+        f'<text x="{pl}" y="14" class="svg-muted">{granularity}（有效信源 {len(iso_dates)}/{len(valid)} 含日期）</text>',
+        f'<line x1="{pl}" y1="{pt + ph}" x2="{pl + pw}" y2="{pt + ph}" stroke="var(--line-strong)" stroke-width="1"/>',
+    ]
+    for idx, (label, val) in enumerate(buckets):
+        bx = pl + idx * slot + (slot - bw) / 2.0
+        bh = max(4.0, ph * (val / max_v))
+        by = pt + ph - bh
+        is_latest = idx == len(buckets) - 1
+        fill = "var(--accent)" if is_latest else "var(--ink)"
+        op = "0.90" if is_latest else "0.52"
+        short_lbl = label[5:] if len(label) == 10 else label
+        parts.append(
+            f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="2" fill="{fill}" opacity="{op}"/>'
+            f'<text x="{bx + bw / 2:.1f}" y="{by - 5:.1f}" text-anchor="middle" class="svg-num">{val}</text>'
+            f'<text x="{bx + bw / 2:.1f}" y="{pt + ph + 16}" text-anchor="middle" class="svg-muted">{_esc(short_lbl)}</text>'
+        )
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def _html_heatmap_matrix(
+    valid_cards: list[dict[str, Any]],
+    card_arch: dict[str, str],
+) -> str:
+    """5 Perspectives x 4 Archetypes interactive coverage heatmap matrix."""
+    grid: dict[tuple[str, str], int] = Counter()
+    for c in valid_cards:
+        p = str(c.get("perspective", "domain_analysis"))
+        a = card_arch.get(str(c.get("evidence_id", "")), "deep_editorial")
+        grid[(p, a)] += 1
+
+    max_cell = max(grid.values(), default=1) or 1
+    head_cells = "".join(f'<th class="num">{_esc(ARCHETYPE_LABELS[a])}</th>' for a in ARCHETYPES)
+    rows_html: list[str] = []
+    for p in PERSPECTIVES:
+        row_total = sum(grid[(p, a)] for a in ARCHETYPES)
+        cells = []
+        for a in ARCHETYPES:
+            v = grid[(p, a)]
+            if v == 0:
+                cells.append('<td class="hm-cell hm-zero mono">—</td>')
+            else:
+                alpha = round(0.10 + 0.34 * (v / max_cell), 2)
+                cells.append(
+                    f'<td class="hm-cell hm-hit mono" '
+                    f'style="background:color-mix(in srgb, var(--accent) {int(alpha * 100)}%, transparent)" '
+                    f'onclick="filterByMatrix(\'{_esc(a)}\', \'{_esc(p)}\')" title="点击在信源台账中筛选">{v}</td>'
+                )
+        rows_html.append(
+            f'<tr><td><strong>{_esc(PERSPECTIVE_LABELS[p])}</strong></td>'
+            f'{"".join(cells)}<td class="num mono"><strong>{row_total}</strong></td></tr>'
+        )
+    return (
+        '<div class="table-wrap"><table class="hm-table" aria-label="Perspective by Archetype Matrix">'
+        f'<thead><tr><th>视角 \\ 生态</th>{head_cells}<th class="num">合计</th></tr></thead>'
+        f'<tbody>{"".join(rows_html)}</tbody></table></div>'
+    )
+
+
+def _html_family_leaderboard(
+    valid_cards: list[dict[str, Any]],
+    card_arch: dict[str, str],
+) -> str:
+    """Aggregate summary table by independent source_family."""
+    if not valid_cards:
+        return '<p class="muted">暂无独立信源家族统计。</p>'
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for c in valid_cards:
+        fam = str(c.get("source_family") or c.get("domain") or "unknown")
+        grouped[fam].append(c)
+
+    rows = []
+    for fam, items in grouped.items():
+        avg_r = sum(float(i.get("rule_score", 0)) for i in items) / len(items)
+        avg_s = sum(float(i.get("semantic_score", 0)) for i in items) / len(items)
+        max_t = max(float(i.get("total_score", 0)) for i in items)
+        ft_r = sum(1 for i in items if i.get("fulltext_read"))
+        arch = card_arch.get(str(items[0].get("evidence_id", "")), "deep_editorial")
+        roles = sorted({ROLE_LABELS.get(str(i.get("source_role", "")), "") for i in items if i.get("source_role")})
+        rows.append((len(items), max_t, avg_r, avg_s, fam, ARCHETYPE_LABELS.get(arch, arch), " / ".join(roles), f"{ft_r}/{len(items)}"))
+
+    rows.sort(key=lambda r: (-r[1], -r[0], r[4]))
+    body = []
+    for cnt, max_t, avg_r, avg_s, fam, arch_lbl, role_str, ft_str in rows[:15]:
+        body.append(
+            f"<tr><td class='mono'><strong>{_esc(fam)}</strong></td>"
+            f"<td>{_esc(arch_lbl)}</td>"
+            f"<td class='muted'>{_esc(role_str)}</td>"
+            f"<td class='num mono'>{cnt}</td>"
+            f"<td class='num mono'>{avg_r:.1f}</td>"
+            f"<td class='num mono'>{avg_s:.1f}</td>"
+            f"<td class='num mono'><strong>{max_t:.1f}</strong></td>"
+            f"<td class='num mono'>{ft_str}</td></tr>"
+        )
+    return (
+        '<div class="table-wrap"><table aria-label="Source Family Leaderboard">'
+        '<thead><tr><th>独立信源家族</th><th>生态</th><th>角色</th><th class="num">入选</th>'
+        '<th class="num">均规则</th><th class="num">均精读</th><th class="num">最高分</th><th class="num">全文</th></tr></thead>'
+        f'<tbody>{"".join(body)}</tbody></table></div>'
+    )
 
 
 def _svg_top_scores(cards: list[dict[str, Any]]) -> str:
@@ -295,7 +597,6 @@ def _render_inline_md(text: str, cards_by_id: dict[str, dict[str, Any]]) -> str:
         safe = _safe_url(raw_href)
         return f'<a href="{safe}" target="_blank" rel="noopener noreferrer">{lbl}</a>'
 
-    # Support balanced parentheses inside URLs (e.g. Wikipedia links)
     escaped = re.sub(r"\[([^\]]+)\]\(((?:[^()\s]+|\([^()\s]*\))+)\)", _link_sub, escaped)
     escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
     escaped = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", escaped)
@@ -370,7 +671,7 @@ def markdown_to_html(
             return
         rows = [_split_md_row(ln) for ln in table_buf]
         if len(rows) >= 2 and all(re.fullmatch(r":?-{2,}:?", c.replace(" ", "")) for c in rows[1]):
-            out.append('<div class="table-wrap"><table><thead><tr>')
+            out.append('<div class="table-wrap"><table class="prose-table"><thead><tr>')
             for h_cell in rows[0]:
                 out.append(f"<th>{_render_inline_md(h_cell, cards_by_id)}</th>")
             out.append("</tr></thead><tbody>")
@@ -506,7 +807,6 @@ def render_visual_report(
     md_path = report_path or (run_dir / "report.md")
     md_text = md_path.read_text(encoding="utf-8") if md_path.exists() else ""
 
-    # Prefer the clean H1 inside report.md if present and no override is supplied
     md_h1 = ""
     for raw_ln in md_text.splitlines():
         hm = re.match(r"^#\s+(.*)$", raw_ln.strip())
@@ -553,22 +853,20 @@ def render_visual_report(
     ft_dir = run_dir / "fulltexts"
     ft_downloaded = len(list(ft_dir.glob("*.md"))) if ft_dir.exists() else ft_cnt
 
+    # 8 Rich Zero-CDN Visualizations & Analytical Matrices
     flow_svg = _svg_screening_flow([
         ("原始采集", max(len(raw_items), len(cards))),
         ("去重清洗", max(len(scored), len(cards))),
         ("全文抽取", max(ft_downloaded, ft_cnt)),
         ("有效入选", len(valid_cards)),
     ])
-    arch_svg = _svg_minimal_bars(
-        [(ARCHETYPE_LABELS[a], arch_counts.get(a, 0)) for a in ARCHETYPES],
-        aria_label="Source Archetype Breadth",
-    )
-    persp_svg = _svg_minimal_bars(
-        [(PERSPECTIVE_LABELS[p], persp_counts.get(p, 0)) for p in PERSPECTIVES],
-        aria_label="Perspective Coverage",
-        accent_last=True,
-    )
+    arch_svg = _svg_archetype_donut([(ARCHETYPE_LABELS[a], arch_counts.get(a, 0)) for a in ARCHETYPES])
+    persp_svg = _svg_perspective_radar([(PERSPECTIVE_LABELS[p], persp_counts.get(p, 0)) for p in PERSPECTIVES])
+    quadrant_svg = _svg_score_quadrant(cards)
+    timeline_svg = _svg_timeline_bars(cards)
+    heatmap_html = _html_heatmap_matrix(valid_cards, card_arch)
     bars_svg = _svg_top_scores(cards)
+    family_table_html = _html_family_leaderboard(valid_cards, card_arch)
 
     cards_by_id = {c["evidence_id"]: c for c in cards if c.get("evidence_id")}
     main_md, appendix_md = split_report_and_appendix(md_text)
@@ -606,7 +904,22 @@ def render_visual_report(
     toc_aside_html = ""
     reading_cls = "reading-layout"
     if toc_links:
-        toc_aside_html = f'<aside class="toc-rail"><div class="toc-head">目录</div><nav id="toc-nav">{"".join(toc_links)}</nav></aside>'
+        toc_aside_html = (
+            '<aside id="toc-rail" class="toc-rail">'
+            '<div class="toc-head-bar">'
+            '<span class="toc-head">目录</span>'
+            '<div class="toc-actions">'
+            '<button type="button" class="toc-act-btn" id="toc-side-btn" title="切换目录到左侧 / 右侧" aria-label="切换目录位置" onclick="toggleTocSide()">'
+            '<svg class="icon-svg" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><line x1="3" y1="12" x2="21" y2="12"/></svg>'
+            '</button>'
+            '<button type="button" class="toc-act-btn" id="toc-collapse-btn" title="收起目录" aria-label="收起目录" onclick="toggleTocCollapse()">'
+            '<svg class="icon-svg" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/><path d="M10 9l3 3-3 3"/></svg>'
+            '</button>'
+            '</div>'
+            '</div>'
+            f'<nav id="toc-nav">{"".join(toc_links)}</nav>'
+            '</aside>'
+        )
     else:
         reading_cls = "reading-layout reading-single"
 
@@ -753,7 +1066,7 @@ def render_visual_report(
     )
 
     page_html = f"""<!DOCTYPE html>
-<html lang="zh-CN" data-style="{_esc(style_val)}" data-mode="{_esc(mode_val)}" data-scheme="{_esc(init_scheme)}">
+<html lang="zh-CN" data-style="{_esc(style_val)}" data-mode="{_esc(mode_val)}" data-scheme="{_esc(init_scheme)}" data-width="wide" data-toc-side="right" data-toc-collapsed="false">
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
@@ -912,11 +1225,31 @@ def render_visual_report(
 
   * {{ box-sizing: border-box; }}
   :focus-visible {{ outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius); }}
-  /* Fluid viewport-adaptive root typography: ~15.8px laptop -> ~19px 1080p -> ~22.5px 27" QHD/4K */
+
+  /* Viewport-Adaptive Fluid Scale + 3 Adjustable Page Sizes (narrow / wide / full) */
   html {{
-    font-size: clamp(15.5px, 0.52vw + 9.2px, 24px);
+    --base-fs: clamp(15.5px, 0.52vw + 9.2px, 24px);
+    --page-max: min(90vw, 1920px);
+    --prose-max: 68rem;
+    font-size: var(--base-fs);
     scroll-behavior: smooth;
   }}
+  html[data-width="narrow"] {{
+    --page-max: min(92vw, 1340px);
+    --prose-max: 50rem;
+    font-size: calc(var(--base-fs) * 0.93);
+  }}
+  html[data-width="wide"] {{
+    --page-max: min(90vw, 1920px);
+    --prose-max: 68rem;
+    font-size: var(--base-fs);
+  }}
+  html[data-width="full"] {{
+    --page-max: 96vw;
+    --prose-max: 96rem;
+    font-size: calc(var(--base-fs) * 1.08);
+  }}
+
   body {{
     margin: 0;
     background: var(--bg);
@@ -943,11 +1276,12 @@ def render_visual_report(
     border-bottom: 1px solid var(--line);
   }}
   .topbar-inner {{
-    max-width: min(90vw, 1920px);
+    max-width: var(--page-max);
     margin: 0 auto;
     padding: 0 clamp(16px, 2.5vw, 48px);
     height: clamp(50px, 3.1rem, 68px);
     display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+    transition: max-width 0.18s ease;
   }}
   .brand {{
     border: none; background: transparent; padding: 0; cursor: pointer;
@@ -956,18 +1290,19 @@ def render_visual_report(
     white-space: nowrap;
   }}
   .brand-mark {{ width: 1.35rem; height: 1.35rem; flex: 0 0 auto; display: block; }}
-  .nav-tabs {{ display: flex; align-items: center; gap: clamp(18px, 2vw, 32px); height: 100%; }}
+  .nav-tabs {{ display: flex; align-items: center; gap: clamp(16px, 1.9vw, 30px); height: 100%; }}
   .tab-btn {{
     border: none; background: transparent; color: var(--muted);
     height: 100%; padding: 0 0.15rem; font-size: 0.88rem; font-weight: 500; cursor: pointer;
     border-bottom: 2px solid transparent; transition: color 0.14s, border-color 0.14s;
+    white-space: nowrap;
   }}
   .tab-btn:hover {{ color: var(--ink); }}
   .tab-btn.active {{ color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }}
 
-  /* Minimal Icon & Swatch Controls (Zero Text Labels) */
-  .controls {{ display: flex; align-items: center; gap: 0.65rem; }}
-  .swatch-group {{ display: flex; align-items: center; gap: 0.42rem; padding-right: 0.65rem; border-right: 1px solid var(--line); }}
+  /* Minimal Icon & Swatch Controls (Zero Clutter) */
+  .controls {{ display: flex; align-items: center; gap: 0.55rem; }}
+  .swatch-group {{ display: flex; align-items: center; gap: 0.4rem; padding-right: 0.55rem; border-right: 1px solid var(--line); }}
   .swatch {{
     width: 0.78rem; height: 0.78rem; min-width: 12px; min-height: 12px;
     border-radius: 50%; padding: 0; cursor: pointer;
@@ -998,34 +1333,55 @@ def render_visual_report(
     border: 1px solid var(--line); background: transparent;
     color: var(--muted); border-radius: var(--radius); display: inline-flex;
     align-items: center; justify-content: center; cursor: pointer; padding: 0;
-    transition: color 0.14s, border-color 0.14s;
+    transition: color 0.14s, border-color 0.14s, background-color 0.14s;
   }}
   .icon-solo:hover {{ color: var(--ink); border-color: var(--line-strong); }}
+  .icon-solo.is-active {{ color: var(--ink); border-color: var(--line-strong); background: var(--surface); }}
   .icon-svg {{ width: 0.9rem; height: 0.9rem; min-width: 14px; min-height: 14px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }}
+
+  /* Subtle ephemeral feedback toast */
+  .ui-toast {{
+    position: fixed; left: 50%; bottom: 1.8rem; transform: translateX(-50%) translateY(8px);
+    z-index: 260; background: var(--ink); color: var(--bg);
+    font-size: 0.78rem; padding: 0.36rem 0.82rem; border-radius: 999px;
+    opacity: 0; pointer-events: none; transition: opacity 0.16s, transform 0.16s;
+  }}
+  .ui-toast.visible {{ opacity: 0.92; transform: translateX(-50%) translateY(0); }}
 
   /* Adaptive Main Page Frame */
   .page {{
-    max-width: min(90vw, 1920px);
+    max-width: var(--page-max);
     margin: 0 auto;
     padding: clamp(26px, 2.6vw, 56px) clamp(16px, 2.5vw, 48px) 5.5rem;
+    transition: max-width 0.18s ease;
   }}
 
   /* Views */
   .view {{ display: none; }}
   .view.active {{ display: block; }}
 
-  /* Focused Editorial Report View */
+  /* Focused Editorial Report View + Left/Right & Collapsible TOC */
   .reading-layout {{
     display: grid;
     grid-template-columns: minmax(0, 1fr) clamp(220px, 18vw, 360px);
-    gap: clamp(32px, 4.2vw, 88px);
+    gap: clamp(32px, 4.2vw, 84px);
     align-items: start;
   }}
-  .reading-layout.reading-single {{
-    grid-template-columns: minmax(0, 64rem);
+  html[data-toc-side="left"] .reading-layout:not(.reading-single) {{
+    grid-template-columns: clamp(220px, 18vw, 360px) minmax(0, 1fr);
+  }}
+  html[data-toc-side="left"] .toc-rail {{ order: -1; }}
+  html[data-toc-collapsed="true"] .reading-layout {{
+    grid-template-columns: minmax(0, var(--prose-max));
     justify-content: center;
   }}
-  .prose {{ min-width: 0; max-width: 64rem; }}
+  html[data-toc-collapsed="true"] .toc-rail {{ display: none; }}
+  .reading-layout.reading-single {{
+    grid-template-columns: minmax(0, var(--prose-max));
+    justify-content: center;
+  }}
+
+  .prose {{ min-width: 0; max-width: var(--prose-max); }}
   .article-header {{
     padding-bottom: 1.35rem;
     margin-bottom: 2rem;
@@ -1049,13 +1405,13 @@ def render_visual_report(
   }}
   .prose h2:first-child {{ margin-top: 0; }}
   .prose h3 {{
-    font-size: 1.12rem; font-weight: 650; margin: 1.8rem 0 0.65rem; color: var(--ink);
+    font-size: 1.12rem; font-weight: 650; margin: 1.85rem 0 0.65rem; color: var(--ink);
     scroll-margin-top: 4.8rem;
   }}
   .prose h4 {{ font-size: 1rem; font-weight: 600; margin: 1.35rem 0 0.5rem; color: var(--ink); }}
   .prose p {{ margin: 0 0 1rem; color: var(--ink-2); }}
-  .prose ul, .prose ol {{ margin: 0 0 1.1rem; padding-left: 1.35rem; color: var(--ink-2); }}
-  .prose li {{ margin-bottom: 0.48rem; }}
+  .prose ul, .prose ol {{ margin: 0 0 1.15rem; padding-left: 1.35rem; color: var(--ink-2); }}
+  .prose li {{ margin-bottom: 0.5rem; }}
   .prose strong {{ color: var(--ink); font-weight: 600; }}
   .prose a {{ color: var(--accent); text-decoration: none; border-bottom: 1px solid transparent; }}
   .prose a:hover {{ border-bottom-color: var(--accent); }}
@@ -1065,10 +1421,11 @@ def render_visual_report(
   }}
   .prose pre {{ background: var(--surface); padding: 0.95rem 1.1rem; border-radius: var(--radius); overflow-x: auto; font-size: 0.85rem; line-height: 1.6; }}
   .prose blockquote {{
-    margin: 1.2rem 0; padding: 0.15rem 0 0.15rem 1rem; border-left: 2px solid var(--line-strong);
-    color: var(--muted);
+    margin: 1.2rem 0; padding: 0.3rem 0.95rem; border-left: 2.5px solid var(--accent);
+    background: var(--surface); border-radius: 0 var(--radius) var(--radius) 0;
+    color: var(--ink-2);
   }}
-  .prose hr {{ border: none; border-top: 1px solid var(--line); margin: 2rem 0; }}
+  .prose hr {{ border: none; border-top: 1px solid var(--line); margin: 2.1rem 0; }}
   .summary-block {{
     background: var(--surface); border-left: 3px solid var(--accent);
     padding: 1.25rem 1.5rem 0.7rem; margin-bottom: 2rem; border-radius: 0 var(--radius) var(--radius) 0;
@@ -1087,9 +1444,21 @@ def render_visual_report(
   }}
   .link-btn:hover {{ text-decoration: underline; }}
 
-  /* Quiet Outline TOC */
+  /* Quiet Outline TOC with Side-Swap & Collapse Controls */
   .toc-rail {{ position: sticky; top: 4.8rem; max-height: calc(100vh - 6.2rem); overflow-y: auto; }}
-  .toc-head {{ font-size: 0.74rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 0.65rem; }}
+  .toc-head-bar {{
+    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+    margin-bottom: 0.6rem; padding-bottom: 0.42rem; border-bottom: 1px solid var(--line);
+  }}
+  .toc-head {{ font-size: 0.74rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }}
+  .toc-actions {{ display: inline-flex; align-items: center; gap: 0.25rem; }}
+  .toc-act-btn {{
+    width: 1.55rem; height: 1.55rem; min-width: 24px; min-height: 24px;
+    border: 1px solid transparent; background: transparent; color: var(--muted);
+    border-radius: var(--radius); display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; padding: 0; transition: color 0.14s, background-color 0.14s, border-color 0.14s;
+  }}
+  .toc-act-btn:hover {{ color: var(--ink); background: var(--surface); border-color: var(--line); }}
   .toc-link, .toc-sub {{
     display: block; text-decoration: none; color: var(--muted); font-size: 0.84rem; line-height: 1.55;
     padding: 0.28rem 0 0.28rem 0.72rem; border-left: 1.5px solid var(--line);
@@ -1125,7 +1494,23 @@ def render_visual_report(
   .pop-meta {{ font-size: 0.76rem; color: var(--muted); }}
   .pop-fact {{ font-size: 0.8rem; color: var(--ink-2); line-height: 1.55; margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--line); }}
 
-  /* Audit & Data View (Relocated Pipeline Metrics & Charts) */
+  /* Visual Analytics Tab (`图表`) */
+  .kpi-grid {{
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+    gap: 0.85rem;
+    margin-bottom: 2rem;
+  }}
+  .kpi-card {{
+    padding: 0.95rem 1.05rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }}
+  .kpi-lbl {{ font-size: 0.76rem; color: var(--muted); margin-bottom: 0.25rem; }}
+  .kpi-val {{ font-size: 1.45rem; font-weight: 700; color: var(--ink); line-height: 1.2; }}
+  .kpi-sub {{ font-size: 0.72rem; color: var(--muted); margin-top: 0.2rem; }}
+
   .audit-summary {{ padding-bottom: 1.4rem; margin-bottom: 1.8rem; border-bottom: 1px solid var(--line); }}
   .kicker {{
     font-size: 0.76rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted);
@@ -1137,19 +1522,33 @@ def render_visual_report(
   }}
   .metric-strip strong {{ color: var(--ink); font-weight: 650; margin-left: 0.35rem; font-variant-numeric: tabular-nums; }}
 
-  .block {{ padding: 0 0 1.85rem; margin-bottom: 1.85rem; border-bottom: 1px solid var(--line); }}
+  .block {{ padding: 0 0 2rem; margin-bottom: 2rem; border-bottom: 1px solid var(--line); }}
   .block:last-child {{ border-bottom: none; margin-bottom: 0; }}
-  .block-title {{ font-size: 0.82rem; font-weight: 600; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 0.9rem; }}
-  .cols-2 {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(24px, 3vw, 48px); }}
+  .block-head {{ display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.9rem; }}
+  .block-title {{ font-size: 0.84rem; font-weight: 650; letter-spacing: 0.04em; color: var(--ink); margin: 0 0 0.9rem; }}
+  .block-head .block-title {{ margin-bottom: 0; }}
+  .block-hint {{ font-size: 0.76rem; color: var(--muted); }}
+  .cols-2 {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(24px, 3vw, 52px); }}
   .grade-line {{ margin-top: 0.9rem; font-size: 0.84rem; color: var(--muted); display: flex; gap: 1.25rem; flex-wrap: wrap; }}
   .grade-line strong {{ color: var(--ink); margin-left: 0.3rem; }}
   .chart-svg {{ width: 100%; height: auto; display: block; }}
-  .chart-wide {{ max-width: 56rem; }}
+  .chart-wide {{ max-width: 58rem; }}
   .svg-label {{ fill: var(--ink-2); font-size: 11.5px; }}
   .svg-num {{ fill: var(--ink); font-size: 11.5px; font-weight: 600; font-family: var(--font-mono); }}
+  .svg-donut-num {{ fill: var(--ink); font-size: 24px; font-weight: 700; font-family: var(--font-mono); }}
   .svg-muted {{ fill: var(--muted); font-size: 11px; font-family: var(--font-mono); }}
   .svg-row {{ cursor: pointer; }}
   .svg-row:hover .svg-label {{ fill: var(--accent); }}
+  .svg-dot {{ cursor: pointer; }}
+  .svg-dot-lbl {{ fill: var(--muted); font-size: 9.5px; font-family: var(--font-mono); }}
+  .svg-dot:hover circle {{ stroke: var(--ink); stroke-width: 2; }}
+  .svg-dot:hover .svg-dot-lbl {{ fill: var(--accent); font-weight: 600; }}
+
+  /* Heatmap Table */
+  .hm-table td.hm-cell {{ text-align: right; font-weight: 600; border-radius: 2px; }}
+  .hm-table td.hm-zero {{ color: var(--muted); opacity: 0.45; }}
+  .hm-table td.hm-hit {{ cursor: pointer; color: var(--ink); transition: outline 0.12s; }}
+  .hm-table td.hm-hit:hover {{ outline: 1.5px solid var(--accent); }}
 
   .appendix-drawer summary {{ cursor: pointer; user-select: none; list-style-position: inside; }}
   .appendix-drawer summary:hover {{ color: var(--ink); }}
@@ -1157,12 +1556,21 @@ def render_visual_report(
   .appendix-body h2 {{ font-size: 1.05rem; margin: 1.4rem 0 0.6rem; color: var(--ink); }}
   .appendix-body h3 {{ font-size: 0.94rem; margin: 1.1rem 0 0.45rem; color: var(--ink-2); }}
 
-  /* Hairline Tables */
-  .table-wrap {{ overflow-x: auto; margin: 1rem 0; }}
+  /* Crisp Publication Tables (Prose + Visuals + Audit) */
+  .table-wrap {{
+    overflow-x: auto; margin: 1.15rem 0;
+    border: 1px solid var(--line); border-radius: var(--radius);
+  }}
   table {{ width: 100%; border-collapse: collapse; font-size: 0.88rem; line-height: 1.65; }}
-  th, td {{ padding: 0.6rem 0.72rem; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }}
-  th {{ font-size: 0.78rem; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line-strong); white-space: nowrap; }}
-  td.num {{ text-align: right; }}
+  th, td {{ padding: 0.66rem 0.82rem; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }}
+  tbody tr:last-child td {{ border-bottom: none; }}
+  tbody tr:hover td {{ background: var(--surface); }}
+  th {{
+    font-size: 0.78rem; font-weight: 650; color: var(--ink);
+    background: var(--surface); border-bottom: 1px solid var(--line-strong);
+    white-space: nowrap;
+  }}
+  td.num, th.num {{ text-align: right; }}
 
   /* Minimal Evidence Ledger */
   .toolbar {{
@@ -1233,22 +1641,22 @@ def render_visual_report(
   .back-top:hover {{ color: var(--ink); border-color: var(--ink); }}
 
   @media (max-width: 1024px) {{
-    .reading-layout {{ grid-template-columns: 1fr; }}
+    .reading-layout, html[data-toc-side="left"] .reading-layout:not(.reading-single) {{ grid-template-columns: 1fr; }}
     .toc-rail {{ display: none; }}
     .prose {{ max-width: none; }}
     .cols-2 {{ grid-template-columns: 1fr; gap: 1.6rem; }}
   }}
   @media (max-width: 640px) {{
-    .topbar-inner {{ padding: 0 12px; gap: 8px; }}
+    .topbar-inner {{ padding: 0 12px; gap: 6px; }}
     .brand-name {{ display: none; }}
-    .nav-tabs {{ gap: 14px; }}
-    .swatch-group {{ gap: 4px; padding-right: 6px; }}
+    .nav-tabs {{ gap: 12px; }}
+    .swatch-group {{ gap: 4px; padding-right: 5px; }}
     .page {{ padding: 20px 14px 56px; }}
     .ctrl-search {{ margin-left: 0; width: 100%; }}
   }}
   @media print {{
     html {{ font-size: 13.5px; }}
-    .topbar, .progress-line, .toc-rail, .toolbar, .cite-popover, .back-top, .copy-btn, .report-foot {{ display: none !important; }}
+    .topbar, .progress-line, .toc-rail, .toolbar, .cite-popover, .back-top, .copy-btn, .report-foot, .ui-toast {{ display: none !important; }}
     .view {{ display: none !important; }}
     .view.active {{ display: block !important; }}
     .reading-layout {{ display: block; }}
@@ -1261,6 +1669,7 @@ def render_visual_report(
 <body>
 <div id="read-progress" class="progress-line"></div>
 <div id="cite-popover" class="cite-popover" role="tooltip"></div>
+<div id="ui-toast" class="ui-toast" role="status" aria-live="polite"></div>
 
 <nav class="topbar">
   <div class="topbar-inner">
@@ -1270,6 +1679,7 @@ def render_visual_report(
     </button>
     <div class="nav-tabs" role="tablist">
       <button class="tab-btn active" data-tab="report" onclick="switchTab('report', this)">正文</button>
+      <button class="tab-btn" data-tab="visuals" onclick="switchTab('visuals', this)">图表</button>
       <button class="tab-btn" data-tab="ledger" onclick="switchTab('ledger', this)">信源</button>
       <button class="tab-btn" data-tab="audit" onclick="switchTab('audit', this)">审计</button>
     </div>
@@ -1292,6 +1702,12 @@ def render_visual_report(
           <svg class="icon-svg" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
         </button>
       </div>
+      <button id="page-size-btn" class="icon-solo" title="调节页面大小（标准 / 宽屏 / 铺满）" aria-label="调节页面大小" onclick="cyclePageWidth()">
+        <svg class="icon-svg" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+      </button>
+      <button id="toc-toggle-top" class="icon-solo" title="展开 / 收起目录" aria-label="展开或收起目录" onclick="toggleTocCollapse()">
+        <svg class="icon-svg" viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="15" y2="12"/><line x1="3" y1="18" x2="18" y2="18"/></svg>
+      </button>
       <button class="icon-solo" title="打印 / PDF" aria-label="打印或导出 PDF" onclick="window.print()">
         <svg class="icon-svg" viewBox="0 0 24 24"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
       </button>
@@ -1311,12 +1727,92 @@ def render_visual_report(
         <footer class="report-foot">
           <span>本文基于 {len(valid_cards)} 条已核验信源（{len(families)} 个独立信源家族）综合而成</span>
           <div class="report-foot-links">
+            <button type="button" class="link-btn" onclick="switchTab('visuals', null)">查看可视化图表 →</button>
             <button type="button" class="link-btn" onclick="switchTab('ledger', null)">查看信源台账 →</button>
-            <button type="button" class="link-btn" onclick="switchTab('audit', null)">查看数据与审计 →</button>
+            <button type="button" class="link-btn" onclick="switchTab('audit', null)">查看审计记录 →</button>
           </div>
         </footer>
       </article>
       {toc_aside_html}
+    </div>
+  </section>
+
+  <section id="view-visuals" class="view">
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-lbl">独立信源家族</div>
+        <div class="kpi-val mono">{len(families)}</div>
+        <div class="kpi-sub">原始采集 {max(len(raw_items), len(cards))} 条</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">S / A 级精选</div>
+        <div class="kpi-val mono">{len(sa_cards)}</div>
+        <div class="kpi-sub">S: {grade_counts['S']} · A: {grade_counts['A']} · B: {grade_counts['B']}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">一手信源占比</div>
+        <div class="kpi-val mono">{primary_pct:.0f}%</div>
+        <div class="kpi-sub">共 {primary_cnt} 篇一手源</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">S/A 全文精读率</div>
+        <div class="kpi-val mono">{ft_pct:.0f}%</div>
+        <div class="kpi-sub">反面证据 {counter_cnt} 篇</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">S/A 综合均分</div>
+        <div class="kpi-val mono">{avg_sa:.1f}</div>
+        <div class="kpi-sub">{_esc(mode)} · {_esc(gate_word)}</div>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-head">
+        <h2 class="block-title">规则初筛分 vs 全文精读分象限分布</h2>
+        <span class="block-hint">悬浮查看信源摘要，点击散点跳转信源台账</span>
+      </div>
+      {quadrant_svg}
+    </div>
+
+    <div class="block">
+      <div class="cols-2">
+        <div>
+          <h2 class="block-title">信源生态构成 ({sum(1 for v in arch_counts.values() if v > 0)}/4)</h2>
+          {arch_svg}
+        </div>
+        <div>
+          <h2 class="block-title">五维视角覆盖雷达 ({sum(1 for v in persp_counts.values() if v > 0)}/5)</h2>
+          {persp_svg}
+        </div>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-head">
+        <h2 class="block-title">视角 × 生态 交叉覆盖矩阵</h2>
+        <span class="block-hint">点击任意有值单元格直接筛查对应信源</span>
+      </div>
+      {heatmap_html}
+    </div>
+
+    <div class="block">
+      <h2 class="block-title">信源时效分布时间线</h2>
+      {timeline_svg}
+    </div>
+
+    <div class="block">
+      <h2 class="block-title">筛选漏斗</h2>
+      {flow_svg}
+    </div>
+
+    <div class="block">
+      <h2 class="block-title">高分信源结构拆解 (Top 12)</h2>
+      {bars_svg}
+    </div>
+
+    <div class="block">
+      <h2 class="block-title">独立信源家族产出与评分排行</h2>
+      {family_table_html}
     </div>
   </section>
 
@@ -1375,32 +1871,6 @@ def render_visual_report(
       </div>
     </div>
     <div class="block">
-      <h2 class="block-title">筛选漏斗</h2>
-      {flow_svg}
-    </div>
-    <div class="block">
-      <div class="cols-2">
-        <div>
-          <h2 class="block-title">信源生态 ({sum(1 for v in arch_counts.values() if v > 0)}/4)</h2>
-          {arch_svg}
-        </div>
-        <div>
-          <h2 class="block-title">视角覆盖 ({sum(1 for v in persp_counts.values() if v > 0)}/5)</h2>
-          {persp_svg}
-        </div>
-      </div>
-      <div class="grade-line mono">
-        <span>S<strong>{grade_counts['S']}</strong></span>
-        <span>A<strong>{grade_counts['A']}</strong></span>
-        <span>B<strong>{grade_counts['B']}</strong></span>
-        <span>淘汰<strong>{grade_counts['DROP']}</strong></span>
-      </div>
-    </div>
-    <div class="block">
-      <h2 class="block-title">高分拆解 (Top 12)</h2>
-      {bars_svg}
-    </div>
-    <div class="block">
       <h2 class="block-title">淘汰记录 ({len(dropped) + len(dropped_llm)})</h2>
       <div class="table-wrap">
         <table>
@@ -1430,7 +1900,19 @@ def render_visual_report(
   const CITE_DATA = {_safe_json_for_script(cite_preview_data)};
   const EXPORT_DATA = {_safe_json_for_script(export_rows_data)};
   const MEDIA_DARK = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  const WIDTH_ORDER = ['narrow', 'wide', 'full'];
+  const WIDTH_LABELS = {{ narrow: '标准', wide: '宽屏', full: '铺满' }};
   let activeGrade = 'ALL';
+  let toastTimer = null;
+
+  function showToast(msg) {{
+    const el = document.getElementById('ui-toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('visible');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('visible'), 1500);
+  }}
 
   function applyResolvedScheme(mode) {{
     const el = document.documentElement;
@@ -1457,18 +1939,85 @@ def render_visual_report(
     try {{ localStorage.setItem('dic_style', style); }} catch (e) {{}}
   }}
 
+  function applyPageWidth(w, notify) {{
+    const val = WIDTH_ORDER.includes(w) ? w : 'wide';
+    document.documentElement.setAttribute('data-width', val);
+    const btn = document.getElementById('page-size-btn');
+    if (btn) {{
+      btn.title = '页面大小：' + WIDTH_LABELS[val] + '（点击切换）';
+      btn.classList.toggle('is-active', val === 'full');
+    }}
+    try {{ localStorage.setItem('dic_width', val); }} catch (e) {{}}
+    if (notify) showToast('页面大小：' + WIDTH_LABELS[val]);
+  }}
+
+  function cyclePageWidth() {{
+    const cur = document.documentElement.getAttribute('data-width') || 'wide';
+    const next = WIDTH_ORDER[(WIDTH_ORDER.indexOf(cur) + 1) % WIDTH_ORDER.length];
+    applyPageWidth(next, true);
+  }}
+
+  function applyTocState(side, collapsed, notify) {{
+    const s = (side === 'left' || side === 'right') ? side : 'right';
+    const c = Boolean(collapsed);
+    document.documentElement.setAttribute('data-toc-side', s);
+    document.documentElement.setAttribute('data-toc-collapsed', c ? 'true' : 'false');
+    const topBtn = document.getElementById('toc-toggle-top');
+    if (topBtn) {{
+      topBtn.classList.toggle('is-active', !c);
+      topBtn.title = c ? '展开目录' : '收起目录';
+    }}
+    const sideBtn = document.getElementById('toc-side-btn');
+    if (sideBtn) {{
+      sideBtn.title = s === 'right' ? '移到左侧' : '移到右侧';
+    }}
+    try {{
+      localStorage.setItem('dic_toc_side', s);
+      localStorage.setItem('dic_toc_collapsed', c ? '1' : '0');
+    }} catch (e) {{}}
+    if (notify) showToast(notify);
+  }}
+
+  function toggleTocSide() {{
+    const cur = document.documentElement.getAttribute('data-toc-side') || 'right';
+    const next = cur === 'right' ? 'left' : 'right';
+    const col = document.documentElement.getAttribute('data-toc-collapsed') === 'true';
+    applyTocState(next, col, next === 'left' ? '目录已切至左侧' : '目录已切至右侧');
+  }}
+
+  function toggleTocCollapse() {{
+    const cur = document.documentElement.getAttribute('data-toc-collapsed') === 'true';
+    const side = document.documentElement.getAttribute('data-toc-side') || 'right';
+    applyTocState(side, !cur, !cur ? '目录已收起' : '目录已展开');
+  }}
+
   (function initAppearance() {{
     const el = document.documentElement;
     let savedMode = el.getAttribute('data-mode') || 'system';
     let savedStyle = el.getAttribute('data-style') || 'paper';
+    let savedWidth = 'wide';
+    let savedTocSide = 'right';
+    let savedTocCollapsed = false;
     try {{
       const m = localStorage.getItem('dic_mode');
       const s = localStorage.getItem('dic_style');
+      const w = localStorage.getItem('dic_width');
+      const ts = localStorage.getItem('dic_toc_side');
+      const tc = localStorage.getItem('dic_toc_collapsed');
       if (m === 'light' || m === 'dark' || m === 'system') savedMode = m;
       if (s && ['paper', 'swiss', 'nordic', 'sepia', 'mono'].includes(s)) savedStyle = s;
+      if (w && WIDTH_ORDER.includes(w)) savedWidth = w;
+      if (ts === 'left' || ts === 'right') savedTocSide = ts;
+      if (tc === '1') savedTocCollapsed = true;
     }} catch (e) {{}}
     setStyle(savedStyle);
     applyResolvedScheme(savedMode);
+    applyPageWidth(savedWidth, false);
+    applyTocState(savedTocSide, savedTocCollapsed, null);
+    if (!document.getElementById('toc-rail')) {{
+      const topBtn = document.getElementById('toc-toggle-top');
+      if (topBtn) topBtn.style.display = 'none';
+    }}
     if (MEDIA_DARK && MEDIA_DARK.addEventListener) {{
       MEDIA_DARK.addEventListener('change', () => {{
         if (document.documentElement.getAttribute('data-mode') === 'system') {{
@@ -1485,7 +2034,21 @@ def render_visual_report(
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     const panel = document.getElementById('view-' + tab);
     if (panel) panel.classList.add('active');
+    const tocBtn = document.getElementById('toc-toggle-top');
+    if (tocBtn && document.getElementById('toc-rail')) {{
+      tocBtn.style.display = tab === 'report' ? '' : 'none';
+    }}
     window.scrollTo({{ top: 0, behavior: 'instant' }});
+  }}
+
+  function filterByMatrix(arch, persp) {{
+    switchTab('ledger', null);
+    activeGrade = 'ALL';
+    document.querySelectorAll('.f-btn').forEach((b, i) => b.classList.toggle('active', i === 0));
+    document.getElementById('arch-filter').value = arch || 'ALL';
+    document.getElementById('persp-filter').value = persp || 'ALL';
+    document.getElementById('ev-search').value = '';
+    applyFilters();
   }}
 
   function jumpToCard(eid) {{
@@ -1544,6 +2107,7 @@ def render_visual_report(
       btn.classList.add('copied');
       setTimeout(() => btn.classList.remove('copied'), 1200);
     }}
+    showToast('已复制 [' + eid + '] 引用');
   }}
 
   function exportCsv() {{
