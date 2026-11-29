@@ -28,7 +28,15 @@ patterns, and agent-skill governance practices from the following projects:
    https://github.com/LearningCircuit/local-deep-research
    - Planner-Executor-Publisher separation and iterative gap-filling verification
 
+6. D4Vinci/Scrapling (BSD-3-Clause License, Copyright (c) 2024, Karim shoair)
+   https://github.com/D4Vinci/Scrapling
+   - Latency-adaptive per-domain AutoThrottle and Retry-After backoff concepts
+   - Adaptive structural element fingerprinting & similarity relocation for main-content extraction
+   - Blocked/paywall/JS-shell diagnostic classification, robots.txt compliance, HTML cache replay,
+     and canonical LinkExtractor / sitemap.xml discovery patterns
+
 Optional External Ecosystem Integrations (not vendored; invoked via external tools/APIs):
+- D4Vinci/Scrapling (BSD-3-Clause): optional L1 standard HTTP fetcher (--use-scrapling)
 - unclecode/crawl4ai (Apache-2.0): optional high-fidelity Markdown extraction
 - DIYgod/RSSHub (MIT) & RSSNext/Folo: RSS & OPML 2.0 ecosystem interop
 - firecrawl/firecrawl (AGPL-3.0), sansan0/TrendRadar (GPL-3.0),

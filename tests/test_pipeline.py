@@ -1285,3 +1285,122 @@ def test_visualizer_fluid_layout_content_focus_and_brand_favicon(tmp_path: Path)
     assert "HOPS" in aud_section
     assert "信息源评分排行榜与筛选透明表" in aud_section
 
+
+def test_scrapling_autothrottle_retry_after_and_blocked_detection() -> None:
+    """Verify DomainAutoThrottle latency adaptation, Retry-After backoff, and blocked-response classification."""
+    from fetcher import DomainAutoThrottle, _parse_retry_after, detect_blocked_response
+
+    assert _parse_retry_after("5") == 5.0
+    assert _parse_retry_after("999", cap_seconds=12.0) == 12.0
+
+    th = DomainAutoThrottle(min_delay=0.1, max_delay=10.0, target_concurrency=2.0)
+    th.set_domain_floor("slow.example.org", 0.5)
+    assert th.get_delay("slow.example.org") == 0.5
+    # 429 with Retry-After backs off sharply
+    d_429 = th.record("slow.example.org", latency_s=0.4, status=429, retry_after_s=4.0)
+    assert d_429 >= 4.0
+    # Subsequent fast 200 responses smooth delay back down toward floor
+    d_rec = th.record("slow.example.org", latency_s=0.2, status=200)
+    assert d_rec < d_429
+
+    assert detect_blocked_response(403, "<html><title>Just a moment...</title><div class='cf-turnstile'>Verify you are human</div></html>") == "bot_challenge_or_captcha"
+    assert detect_blocked_response(200, "<html><body><p>Subscribe to continue reading this article.</p></body></html>", "Subscribe to continue reading") == "paywall"
+    assert detect_blocked_response(200, "<html><body><noscript>You need to enable JavaScript to run this app.</noscript></body></html>", "You need to enable JavaScript") == "js_required"
+    assert detect_blocked_response(200, "<html><body><article><p>" + ("Substantive benchmark analysis. " * 40) + "</p></article></body></html>", "Substantive benchmark analysis. " * 40) == ""
+
+
+def test_scrapling_adaptive_parser_tables_cjk_charset_and_replay_cache(tmp_path: Path) -> None:
+    """Verify adaptive content selection, table preservation, CJK meta charset, fingerprint relocation, and offline --replay-cache."""
+    from _common import compute_source_id
+    from fetcher import _decode_bytes, _extract_with_bs4, compute_element_similarity
+
+    # CJK GB18030 decoding even when HTTP header misdeclares ISO-8859-1
+    gb_html = '<html><head><meta charset="gb18030"></head><body><p>深度中文基准测试报告</p></body></html>'.encode("gb18030")
+    decoded = _decode_bytes(gb_html, {"content-type": "text/html; charset=ISO-8859-1"})
+    assert "深度中文基准测试报告" in decoded
+
+    # Noisy page with sidebar links, cookie banner, and a rich main article with an HTML table
+    noisy_html = """
+    <html><head><title>Engine Benchmark 2026</title></head><body>
+      <div class="cookie-consent">Accept all cookies to track your browsing.</div>
+      <div class="sidebar related-posts">
+        <a href="/a">Link 1</a> <a href="/b">Link 2</a> <a href="/c">Link 3</a> <a href="/d">Link 4</a>
+      </div>
+      <div id="main-wrap"><div class="post-content prose-v1" role="main">
+        <h1>Engine Benchmark 2026</h1>
+        <p>We benchmarked three open-source inference runtimes under long-horizon RL rollout workloads with strict tail-latency constraints across 128 GPUs.</p>
+        <p>Throughput improved substantially when combining lossless speculative decoding with asynchronous trajectory repacking across clusters.</p>
+        <table>
+          <tr><th>Runtime</th><th>Speedup</th><th>Lossless</th></tr>
+          <tr><td>vLLM + Eagle3</td><td>1.8x</td><td>Yes</td></tr>
+          <tr><td>Laminar Async</td><td>5.48x</td><td>Yes</td></tr>
+        </table>
+      </div></div>
+    </body></html>
+    """
+    title, md, diag = _extract_with_bs4(noisy_html, return_diagnostics=True)
+    assert title == "Engine Benchmark 2026"
+    assert "Accept all cookies" not in md
+    assert "| Runtime | Speedup | Lossless |" in md
+    assert "| vLLM + Eagle3 | 1.8x | Yes |" in md
+    fp1 = diag["fingerprint"]
+    assert fp1.get("tag") == "div"
+
+    # Simulated layout drift (prose-v1 -> prose-v2): element similarity stays high
+    redesigned_html = noisy_html.replace("prose-v1", "prose-v2")
+    _, md2, diag2 = _extract_with_bs4(redesigned_html, domain_fp=fp1, return_diagnostics=True)
+    assert "| Laminar Async | 5.48x | Yes |" in md2
+    assert compute_element_similarity(fp1, diag2["fingerprint"]) >= 0.70
+
+    # End-to-end offline --replay-cache CLI execution (zero network)
+    r_init = _run_cli("ledger.py", "init", "--topic", "Cache Replay Test", "--mode", "radar", "--out-dir", str(tmp_path))
+    rd = Path(json.loads(r_init.stdout)["run_dir"])
+    test_url = "https://bench.example.org/2026/engine"
+    sid = compute_source_id(canonicalize_locator(test_url))
+    (rd / "scored_candidates.jsonl").write_text(json.dumps({
+        "source_id": sid, "raw_url": test_url, "domain": "bench.example.org",
+        "title": "Engine Benchmark 2026", "selected_for_fetch": True, "rule_score": 40.0,
+    }) + "\n", encoding="utf-8")
+    (rd / "html_cache").mkdir(parents=True, exist_ok=True)
+    (rd / "html_cache" / f"{sid}.html").write_text(noisy_html, encoding="utf-8")
+
+    r_fetch = _run_cli("fetcher.py", "fetch", "--run-dir", str(rd), "--replay-cache", "--no-jina")
+    assert r_fetch.returncode == 0, r_fetch.stderr
+    f_out = json.loads(r_fetch.stdout)
+    assert f_out["fetched_ok"] == 1
+    assert f_out["learned_domain_fingerprints"] == 1
+    assert (rd / "domain_fingerprints.json").exists()
+    assert "| vLLM + Eagle3 | 1.8x | Yes |" in (rd / "fulltexts" / f"{sid}.md").read_text(encoding="utf-8")
+
+
+def test_scrapling_link_extractor_and_sitemap_parser() -> None:
+    """Verify canonical LinkExtractor filtering (same_domain, allow/deny, asset skip) and sitemap.xml parsing."""
+    from fetcher import extract_links_from_html, extract_sitemap_urls
+
+    page_html = """
+    <html><body>
+      <a href="/docs/guide?utm_source=x">Guide</a>
+      <a href="/docs/guide#section">Guide Duplicate</a>
+      <a href="/static/logo.png">Logo</a>
+      <a href="/login">Login</a>
+      <a href="https://other.org/external">External</a>
+    </body></html>
+    """
+    links = extract_links_from_html(
+        page_html, "https://docs.example.org/index.html",
+        same_domain=True, allow_pattern=r"/docs/", deny_pattern=r"/login",
+    )
+    assert len(links) == 1
+    assert links[0]["canonical_locator"] == "https://docs.example.org/docs/guide"
+
+    sitemap_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+      <url><loc>https://docs.example.org/blog/2026-ai-report</loc><lastmod>2026-11-28T10:00:00Z</lastmod></url>
+      <url><loc>https://docs.example.org/pricing</loc><lastmod>2026-10-01</lastmod></url>
+    </urlset>"""
+    sm = extract_sitemap_urls(sitemap_xml, allow_pattern=r"/blog/")
+    assert len(sm) == 1
+    assert sm[0]["url"] == "https://docs.example.org/blog/2026-ai-report"
+    assert sm[0]["lastmod"] == "2026-11-28"
+
+

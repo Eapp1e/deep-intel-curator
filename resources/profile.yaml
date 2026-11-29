@@ -17,6 +17,10 @@ focus_domains:
 # Additional user-blocked domains merged into domain_tiers.yaml blacklist at scoring time
 blocked_domains: []
 
+# Optional fetcher politeness settings
+fetcher:
+  respect_robots: false        # Set true to enforce robots.txt Disallow & Crawl-delay by default
+
 # Optional ecosystem integrations (activated only if configured)
 integrations:
   rsshub_base_url: ""          # e.g. "https://rsshub.app" or self-hosted URL

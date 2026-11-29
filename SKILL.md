@@ -134,10 +134,15 @@ run path returned by Stage 0.
 
 ### Stage 3 — Fulltext Extraction & Batched LLM Grading
 1. **Fulltext Extraction**: Download clean Markdown into `<RUN_DIR>/fulltexts/`
-   (auto-upgrades arXiv `/abs/` & `/pdf/` to full HTML5 papers, GitHub repos to
-   raw READMEs, extracts RSS feeds & publication dates, and guards against SSRF/injection):
+   with per-domain AutoThrottle + `Retry-After` backoff, adaptive main-content
+   fingerprinting (plus HTML table & CJK charset preservation), arXiv HTML5 /
+   GitHub raw README fast-paths, incremental checkpoint resume, RSS/date
+   auto-discovery, and SSRF/injection/CAPTCHA-block diagnostics (`--respect-robots`,
+   `--cache-html` / `--replay-cache`, optional `--use-scrapling` / `--use-crawl4ai`):
    ```bash
    python "<SKILL_DIR>/scripts/fetcher.py" fetch --run-dir "<RUN_DIR>"
+   # Optional: discover canonical doc/blog subpages or sitemap.xml URLs for multi-hop expansion
+   python "<SKILL_DIR>/scripts/fetcher.py" links --url "<HUB_OR_SITEMAP_URL>" --same-domain
    ```
 2. **Stage 3b (LLM Semantic Grading, 0–50)**: Read [scoring-rubric.md](./references/scoring-rubric.md),
    pull archetype-balanced batches of **5–8 ungraded files** via `next-batch`

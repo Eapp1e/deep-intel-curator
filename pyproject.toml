@@ -49,6 +49,9 @@ full = [
     "httpx>=0.27",
     "yt-dlp>=2024.12",
 ]
+scrapling = [
+    "scrapling>=0.2",
+]
 dev = [
     "pytest>=8.0",
 ]

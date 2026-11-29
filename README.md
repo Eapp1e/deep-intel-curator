@@ -174,7 +174,7 @@ python scripts/registry_cli.py export-opml --out curated_sources.opml
 | Tier | Configuration | Capabilities |
 | :--- | :--- | :--- |
 | **L0 — Zero Config** *(default)* | No API keys needed | Host agent web search + keyless **OpenAlex** (250M+ all-domain scholarly works) / HN / arXiv / GitHub / Reddit / V2EX / Juejin / Dev.to / built-in RSS & Atom (`rsshub://` supported via `profile.yaml`) + arXiv HTML5 / `BeautifulSoup` / `trafilatura` / Jina Reader fallback |
-| **L1 — Optional Env Adapters** | Set any of `SEARXNG_URL`, `TAVILY_API_KEY`, `EXA_API_KEY`, `BRAVE_API_KEY`, `GITHUB_TOKEN`; optional `crawl4ai` (`--use-crawl4ai`) | Automatically enabled by `harvester.py --channels default` for higher recall and deeper extraction |
+| **L1 — Optional Env Adapters** | Set any of `SEARXNG_URL`, `TAVILY_API_KEY`, `EXA_API_KEY`, `BRAVE_API_KEY`, `GITHUB_TOKEN`; optional `scrapling` (`--use-scrapling`) / `crawl4ai` (`--use-crawl4ai`) | Automatically enabled by `harvester.py --channels default` for higher recall; `fetcher.py` adds AutoThrottle, adaptive structural parsing, `robots.txt` compliance (`--respect-robots`), offline `--cache-html` / `--replay-cache`, and `fetcher.py links` (`sitemap.xml` & canonical LinkExtractor) |
 | **L2 — Ecosystem Integrations** | Standard RSS/OPML & host-level MCP servers | Import/export OPML 2.0 with **Folo** / **RSSHub**; optionally pair with external MCP servers (e.g. **Firecrawl**, **TrendRadar**) |
 
 ---
@@ -212,7 +212,7 @@ deep-intel-curator/
 │   └── profile.yaml                 # Default mode, languages, and integration hooks
 ├── examples/                        # Sample JSON contracts (plan, discovered sources, evidence cards)
 └── tests/
-    └── test_pipeline.py             # 27-test unit, security & full anti-laziness lifecycle suite
+    └── test_pipeline.py             # 30-test unit, security & full anti-laziness lifecycle suite
 ```
 
 ---
@@ -236,4 +236,4 @@ Outbound fetching enforces SSRF/scheme validation (blocking loopback, RFC 1918 p
 
 Released under the [MIT License](./LICENSE).
 
-This project integrates proven research, fusion, and agent-verification patterns from the open-source ecosystem—including `mvanhorn/last30days-skill`, `bytedance/deer-flow`, `affaan-m/ECC`, `obra/superpowers`, `assafelovic/gpt-researcher`, and `LearningCircuit/local-deep-research`. See [NOTICE](./NOTICE) for full attributions.
+This project integrates proven research, fusion, extraction, and agent-verification patterns from the open-source ecosystem—including `mvanhorn/last30days-skill`, `bytedance/deer-flow`, `affaan-m/ECC`, `obra/superpowers`, `D4Vinci/Scrapling`, `assafelovic/gpt-researcher`, and `LearningCircuit/local-deep-research`. See [NOTICE](./NOTICE) for full attributions.

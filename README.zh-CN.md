@@ -174,7 +174,7 @@ python scripts/registry_cli.py export-opml --out curated_sources.opml
 | 层级 | 配置要求 | 能力说明 |
 | :--- | :--- | :--- |
 | **L0 零配置默认层** | 无需任何付费 API Key | 宿主联网搜索 + 免费 **OpenAlex**（2.5 亿+全学科同行评审文献）/ HN / arXiv / GitHub / Reddit / V2EX / 掘金 / Dev.to / 内置 RSS & Atom（支持 `profile.yaml` 配置 `rsshub://` 简写）+ arXiv HTML5 / `BeautifulSoup` / `trafilatura` / Jina Reader 正文抽取 |
-| **L1 可选环境变量增强** | 按需配置 `SEARXNG_URL`、`TAVILY_API_KEY`、`EXA_API_KEY`、`BRAVE_API_KEY`、`GITHUB_TOKEN`；可选 `crawl4ai`（`--use-crawl4ai`） | `harvester.py --channels default` 自动识别已配置的环境变量并启用，显著增强冷门长文召回与反爬抓取能力 |
+| **L1 可选环境变量增强** | 按需配置 `SEARXNG_URL`、`TAVILY_API_KEY`、`EXA_API_KEY`、`BRAVE_API_KEY`、`GITHUB_TOKEN`；可选 `scrapling`（`--use-scrapling`）/ `crawl4ai`（`--use-crawl4ai`） | `harvester.py --channels default` 自动识别已配置引擎增强召回；`fetcher.py` 内置按域 AutoThrottle、自适应结构定位、可选 `--respect-robots`、离线 `--cache-html`/`--replay-cache` 与 `fetcher.py links`（网页/Sitemap 规范链接提取） |
 | **L2 生态外接扩展** | 标准 RSS / OPML 及宿主级 MCP | 通过 OPML 2.0 与 **Folo**、**RSSHub** 互通；可在宿主层按需挂载外部 MCP（如 **Firecrawl**、**TrendRadar**） |
 
 ---
@@ -212,7 +212,7 @@ deep-intel-curator/
 │   └── profile.yaml                 # 默认模式、语种及外接集成配置
 ├── examples/                        # 检索计划、动态寻源与证据卡标准 JSON 示例
 └── tests/
-    └── test_pipeline.py             # 27 项单元、安全与全链路防偷懒门禁测试
+    └── test_pipeline.py             # 30 项单元、安全与全链路防偷懒门禁测试
 ```
 
 ---
@@ -236,4 +236,4 @@ pytest -v
 
 本项目基于 [MIT License](./LICENSE) 开源。
 
-核心算法与工程治理设计吸收了开源社区中多个高星活跃项目的优秀实践，包括 `mvanhorn/last30days-skill`、`bytedance/deer-flow`、`affaan-m/ECC`、`obra/superpowers`、`assafelovic/gpt-researcher` 与 `LearningCircuit/local-deep-research`。完整署名见 [NOTICE](./NOTICE)。
+核心算法与工程治理设计吸收了开源社区中多个高星活跃项目的优秀实践，包括 `mvanhorn/last30days-skill`、`bytedance/deer-flow`、`affaan-m/ECC`、`obra/superpowers`、`D4Vinci/Scrapling`、`assafelovic/gpt-researcher` 与 `LearningCircuit/local-deep-research`。完整署名见 [NOTICE](./NOTICE)。
