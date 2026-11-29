@@ -204,24 +204,28 @@ def _render_inline_md(text: str, cards_by_id: dict[str, dict[str, Any]]) -> str:
         safe = _safe_url(raw_href)
         return f'<a href="{safe}" target="_blank" rel="noopener noreferrer">{lbl}</a>'
 
-    escaped = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", _link_sub, escaped)
+    # Support balanced parentheses inside URLs (e.g. Wikipedia links)
+    escaped = re.sub(r"\[([^\]]+)\]\(((?:[^()\s]+|\([^()\s]*\))+)\)", _link_sub, escaped)
     escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
     escaped = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", escaped)
 
     escaped = escaped.replace("[单源待核]", '<span class="mark-warn">单源待核</span>')
     escaped = escaped.replace("【推论】", '<span class="mark-note">推论</span>')
 
-    def _cite_sub(m: re.Match[str]) -> str:
-        eid = m.group(1)
+    def _single_cite_html(eid: str) -> str:
         card = cards_by_id.get(eid)
         if not card:
-            return f'<span class="cite-ref cite-missing">[{eid}]</span>'
+            return f'<span class="cite-ref cite-missing">[{_esc(eid)}]</span>'
         return (
             f'<a href="#card-{_esc(eid)}" class="cite-ref" '
             f'data-cite="{_esc(eid)}" onclick="jumpToCard(\'{_esc(eid)}\'); return false;">[{_esc(eid)}]</a>'
         )
 
-    escaped = re.sub(r"\[(E\d+)\]", _cite_sub, escaped)
+    def _cite_sub(m: re.Match[str]) -> str:
+        eids = re.findall(r"E\d+", m.group(1))
+        return "".join(_single_cite_html(eid) for eid in eids)
+
+    escaped = re.sub(r"\[(E\d+(?:\s*,\s*E\d+)*)\]", _cite_sub, escaped)
 
     for idx, snippet in enumerate(code_slots):
         escaped = escaped.replace(f"\x00CODE{idx}\x00", snippet)
@@ -255,11 +259,20 @@ def markdown_to_html(md_text: str, cards_by_id: dict[str, dict[str, Any]]) -> tu
             out.append("</div>")
             in_tldr = False
 
+    def _split_md_row(line_str: str) -> list[str]:
+        inner = line_str.strip()
+        if inner.startswith("|"):
+            inner = inner[1:]
+        if inner.endswith("|") and not inner.endswith(r"\|"):
+            inner = inner[:-1]
+        cells = re.split(r"(?<!\\)\|", inner)
+        return [c.replace(r"\|", "|").strip() for c in cells]
+
     def _flush_table() -> None:
         nonlocal table_buf
         if not table_buf:
             return
-        rows = [[c.strip() for c in ln.strip().strip("|").split("|")] for ln in table_buf]
+        rows = [_split_md_row(ln) for ln in table_buf]
         if len(rows) >= 2 and all(re.fullmatch(r":?-{2,}:?", c.replace(" ", "")) for c in rows[1]):
             out.append('<div class="table-wrap"><table><thead><tr>')
             for h_cell in rows[0]:
@@ -639,7 +652,7 @@ def render_visual_report(
     --surface: #E9EFF1;
     --ink: #16222B;
     --ink-2: #334552;
-    --muted: #647684;
+    --muted: #556775;
     --line: #DAE2E7;
     --line-strong: #BCC9D1;
     --accent: #2A6B66;
@@ -668,7 +681,7 @@ def render_visual_report(
     --surface: #EAE0CC;
     --ink: #2D231A;
     --ink-2: #4B3C2E;
-    --muted: #7B6A58;
+    --muted: #6B5B4A;
     --line: #DDD0B8;
     --line-strong: #C4B294;
     --accent: #8B572A;
@@ -722,6 +735,7 @@ def render_visual_report(
   }}
 
   * {{ box-sizing: border-box; }}
+  :focus-visible {{ outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius); }}
   html {{ scroll-behavior: smooth; }}
   body {{
     margin: 0;
@@ -1297,14 +1311,23 @@ def render_visual_report(
       }}
 
       const rect = el.getBoundingClientRect();
+      const popH = pop.offsetHeight || 120;
+      const topPos = rect.top > popH + 20
+        ? Math.max(12, rect.top - popH - 8)
+        : Math.min(window.innerHeight - popH - 12, rect.bottom + 8);
       const leftPos = Math.min(window.innerWidth - 336, Math.max(12, rect.left - 32));
-      pop.style.top = (rect.top > 170 ? rect.top - pop.offsetHeight - 8 : rect.bottom + 8) + 'px';
+      pop.style.top = Math.max(12, topPos) + 'px';
       pop.style.left = leftPos + 'px';
       pop.classList.add('visible');
     }}
     document.querySelectorAll('.cite-ref[data-cite]').forEach(el => {{
       el.addEventListener('mouseenter', () => showPop(el));
+      el.addEventListener('focus', () => showPop(el));
       el.addEventListener('mouseleave', () => pop.classList.remove('visible'));
+      el.addEventListener('blur', () => pop.classList.remove('visible'));
+    }});
+    document.addEventListener('keydown', ev => {{
+      if (ev.key === 'Escape') pop.classList.remove('visible');
     }});
   }})();
 </script>

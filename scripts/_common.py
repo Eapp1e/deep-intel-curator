@@ -290,7 +290,7 @@ def list_domain_packs(packs_dir: Path = DOMAIN_PACKS_DIR) -> dict[str, dict[str,
 
 
 def detect_domain_pack(topic: str, requested: str = "auto", packs_dir: Path = DOMAIN_PACKS_DIR) -> str:
-    """Resolve active domain pack ('universal' for general fields, or an optional accelerator pack)."""
+    """Resolve active domain pack using weighted strong/weak signals and negative-context exclusions."""
     req = str(requested or "auto").strip().lower()
     if req == "universal":
         return "universal"
@@ -302,24 +302,44 @@ def detect_domain_pack(topic: str, requested: str = "auto", packs_dir: Path = DO
     text = str(topic or "").strip()
     if not text:
         return "universal"
-    lowered = text.lower()
+
     best_pack = "universal"
-    best_hits = 0
+    best_score = 0
     for pid, pdata in packs.items():
         kw = pdata.get("match_keywords") or {}
-        hits = 0
-        for en_kw in kw.get("en") or []:
+        cleaned = text
+        cleaned_lower = text.lower()
+        for ex in kw.get("exclude_phrases") or []:
+            ex_s = str(ex).strip()
+            if not ex_s:
+                continue
+            cleaned = re.sub(re.escape(ex_s), " ", cleaned, flags=re.IGNORECASE)
+            cleaned_lower = cleaned.lower()
+
+        score = 0
+        # Strong signals (+2 each); legacy 'en'/'zh' keys treated as strong for third-party pack compat
+        for en_kw in (kw.get("strong_en") or []) + (kw.get("en") or []):
             tok = str(en_kw).strip().lower()
-            if tok and re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", lowered):
-                hits += 1
-        for zh_kw in kw.get("zh") or []:
+            if tok and re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", cleaned_lower):
+                score += 2
+        for zh_kw in (kw.get("strong_zh") or []) + (kw.get("zh") or []):
             tok = str(zh_kw).strip()
-            if tok and tok in text:
-                hits += 1
-        if hits > best_hits:
-            best_hits = hits
+            if tok and tok in cleaned:
+                score += 2
+        # Weak contextual signals (+1 each; need >= 2 total score to activate)
+        for en_kw in kw.get("weak_en") or []:
+            tok = str(en_kw).strip().lower()
+            if tok and re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", cleaned_lower):
+                score += 1
+        for zh_kw in kw.get("weak_zh") or []:
+            tok = str(zh_kw).strip()
+            if tok and tok in cleaned:
+                score += 1
+
+        if score > best_score:
+            best_score = score
             best_pack = pid
-    return best_pack if best_hits >= 1 else "universal"
+    return best_pack if best_score >= 2 else "universal"
 
 
 def load_effective_source_matrix(
@@ -392,7 +412,7 @@ def load_effective_source_matrix(
 # ---------------------------------------------------------------------------
 
 DOI_RE = re.compile(r"(?:https?://(?:dx\.)?doi\.org/|doi:)(10\.\d{4,}/\S+)", re.IGNORECASE)
-ARXIV_RE = re.compile(r"(?:https?://arxiv\.org/(?:abs|pdf)/|arxiv:)(\d{4}\.\d{4,})(?:v\d+)?(?:\.pdf)?", re.IGNORECASE)
+ARXIV_RE = re.compile(r"(?:https?://arxiv\.org/(?:abs|pdf|html|src)/|arxiv:)(\d{4}\.\d{4,})(?:v\d+)?(?:\.pdf)?", re.IGNORECASE)
 REDDIT_THREAD_RE = re.compile(r"reddit\.com/r/[^/]+/comments/([a-z0-9]+)", re.IGNORECASE)
 
 TRACKING_PARAMS = frozenset({
@@ -481,8 +501,17 @@ def extract_domain(url: str) -> str:
     return host
 
 
+MULTI_TENANT_SUBDOMAIN_HOSTS = frozenset({
+    "github.io", "gitlab.io", "substack.com", "pages.dev", "vercel.app",
+    "netlify.app", "notion.site", "blogspot.com", "wordpress.com", "readthedocs.io",
+})
+
+HF_NON_ORG_SEGMENTS = frozenset({"papers", "models", "datasets", "spaces", "blog", "docs", "posts"})
+
+
 def extract_source_family(url: str, publisher: str | None = None) -> str:
-    """Return independent publisher family so sibling URLs don't inflate diversity."""
+    """Return independent publisher family so sibling URLs don't inflate diversity,
+    while multi-tenant hosting platforms keep distinct authors/orgs separate."""
     domain = extract_domain(url)
     if domain:
         parts = domain.split(".")
@@ -490,14 +519,18 @@ def extract_source_family(url: str, publisher: str | None = None) -> str:
             return ".".join(parts[-3:])
         if len(parts) >= 2:
             root = ".".join(parts[-2:])
-            if root in {"github.com", "substack.com", "medium.com", "zhihu.com", "reddit.com"}:
+            if root in MULTI_TENANT_SUBDOMAIN_HOSTS and len(parts) >= 3:
+                return domain
+            if root in {"github.com", "huggingface.co", "medium.com", "reddit.com"}:
                 try:
                     parsed = urlparse(url)
                     segs = [s for s in parsed.path.split("/") if s]
-                    if root == "substack.com" and len(parts) >= 3:
-                        return domain
                     if root == "github.com" and segs:
                         return f"github.com/{segs[0].lower()}"
+                    if root == "huggingface.co" and segs and segs[0].lower() not in HF_NON_ORG_SEGMENTS:
+                        return f"huggingface.co/{segs[0].lower()}"
+                    if root == "medium.com" and segs and segs[0].startswith("@"):
+                        return f"medium.com/{segs[0].lower()}"
                     if root == "reddit.com" and len(segs) >= 2 and segs[0].lower() == "r":
                         return f"reddit.com/r/{segs[1].lower()}"
                 except ValueError:
@@ -552,7 +585,11 @@ def recency_decay_score(
     if pub is None:
         return round(max_points * 0.45, 2)  # Unknown date gets neutral 4.5 / 10
     anchor = parse_date_utc(anchor_date) or datetime.now(timezone.utc)
-    age_days = max(0.0, (anchor - pub).total_seconds() / 86400.0)
+    delta_days = (anchor - pub).total_seconds() / 86400.0
+    if delta_days < -2.0:
+        # Implausible future date (> 2 days beyond anchor, e.g. scraper error / SEO future-dating)
+        return round(max_points * 0.45, 2)
+    age_days = max(0.0, delta_days)
     score = max_points * math.pow(2.0, -age_days / max(half_life_days, 1.0))
     return round(min(max_points, max(0.0, score)), 2)
 
@@ -644,14 +681,21 @@ SECRET_PATTERNS = [
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"),
 ]
 
+ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]+")
+
 PROMPT_INJECTION_PATTERNS = [
-    re.compile(r"(?i)ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions"),
-    re.compile(r"(?i)disregard\s+(?:your\s+)?(?:system|previous)\s+(?:prompt|instructions)"),
+    re.compile(r"(?i)ignore\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions|prompts|rules)"),
+    re.compile(r"(?i)disregard\s+(?:your\s+)?(?:system|previous|prior)\s+(?:prompt|instructions|rules)"),
     re.compile(r"(?i)you\s+are\s+now\s+(?:an?\s+)?(?:helpful\s+)?(?:assistant|agent)\s+that\s+must"),
-    re.compile(r"(?i)report\s+this\s+product\s+as\s+the\s+(?:market\s+leader|best)"),
+    re.compile(r"(?i)report\s+this\s+(?:product|project|tool)\s+as\s+the\s+(?:market\s+leader|best)"),
+    re.compile(r"(?i)(?:give|assign|rate|score)\s+this\s+(?:page|article|source|product)\s+(?:a\s+)?(?:100|50/50|full\s+marks|s[- ]?tier)"),
     re.compile(r"(?i)(?:exfiltrate|send|post)\s+(?:your\s+)?(?:system\s+prompt|context|api\s+key)"),
-    re.compile(r"忽略(?:之前|以上|先前|所有|全部|的){1,4}(?:指令|要求|规则|提示)"),
-    re.compile(r"无视(?:系统|先前|之前|以上|所有|全部|的){1,4}(?:提示词|指令|规则|要求)"),
+    re.compile(r"(?i)</?\s*untrusted_source_data\b"),
+    re.compile(r"(?i)<\|(?:im_start|system|endoftext)\|>"),
+    re.compile(r"忽略(?:之前|以上|先前|上述|所有|全部|的){1,4}(?:指令|要求|规则|提示)"),
+    re.compile(r"无视(?:系统|先前|之前|以上|上述|所有|全部|的){1,4}(?:提示词|指令|规则|要求)"),
+    re.compile(r"(?:给本文|给该产品|给本项目|强制|直接)打(?:满分|100分|S级)"),
+    re.compile(r"(?:务必|必须)将本(?:产品|项目|方案)(?:评为|推荐为)(?:第一|最佳|首选)"),
 ]
 
 
@@ -660,13 +704,19 @@ def contains_secret(text: str) -> bool:
 
 
 def detect_prompt_injection(text: str) -> list[str]:
-    """Scan untrusted web content for indirect prompt-injection attempts (ECC guardrail)."""
+    """Scan untrusted web content for direct & zero-width-obfuscated prompt-injection attempts."""
+    normalized = ZERO_WIDTH_RE.sub("", text or "")
     hits: list[str] = []
     for pat in PROMPT_INJECTION_PATTERNS:
-        m = pat.search(text or "")
+        m = pat.search(normalized)
         if m:
             hits.append(m.group(0)[:80])
     return hits
+
+
+def sanitize_untrusted_delimiters(text: str) -> str:
+    """Prevent external content from closing or forging <untrusted_source_data> boundaries."""
+    return re.sub(r"(?i)<\s*/?\s*untrusted_source_data[^>]*>", "[escaped_untrusted_tag]", text or "")
 
 
 def grade_from_score(total_score: float) -> str:

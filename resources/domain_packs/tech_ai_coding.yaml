@@ -8,47 +8,48 @@ description: >-
   when explicitly selected via `--domain tech_ai_coding`.
 
 match_keywords:
-  en:
+  # Strong signals (weight = 2; threshold >= 2 activates this accelerator pack)
+  strong_en:
     - ai
     - llm
-    - agent
-    - agents
+    - llms
+    - generative ai
+    - ai agent
     - machine learning
     - deep learning
-    - neural
+    - neural network
     - transformer
-    - benchmark
     - arxiv
     - github
+    - huggingface
+    - hugging face
     - open source
+    - open-source
     - coding
     - programming
     - developer
-    - software
-    - framework
+    - software engineering
     - compiler
     - rust
     - python
     - typescript
+    - javascript
+    - golang
     - kubernetes
     - docker
-    - cloud
-    - database
-    - distributed
-    - security
     - cybersecurity
     - semiconductor
     - gpu
-    - chip
-    - robotics
-    - paper
-    - papers
     - mcp
     - rag
-    - inference
-    - multimodal
-    - model
-  zh:
+    - vllm
+    - pytorch
+    - react
+    - nextjs
+    - linux
+    - devops
+    - database
+  strong_zh:
     - 人工智能
     - 大模型
     - 智能体
@@ -61,9 +62,6 @@ match_keywords:
     - 开发者
     - 软件工程
     - 技术架构
-    - 架构
-    - 论文
-    - 学术
     - 算法
     - 算力
     - 芯片
@@ -72,13 +70,55 @@ match_keywords:
     - 前端
     - 后端
     - 具身智能
-    - 机器人
     - 推理引擎
     - 基准测试
-    - 科技
+    - 网络安全
+  # Weak/contextual signals (weight = 1; require >= 2 combined signals to avoid non-tech false positives)
+  weak_en:
+    - agent
+    - agents
+    - benchmark
+    - cloud
+    - software
+    - distributed
+    - robotics
+    - inference
+    - multimodal
+    - framework
+    - api
+    - sdk
+    - cli
+  weak_zh:
+    - 架构
+    - 论文
+    - 学术
     - 框架
     - 插件
     - 工作流
+    - 机器人
+    - 科技
+    - 评测
+  # Phrases scrubbed before matching so non-tech contexts never misfire
+  exclude_phrases:
+    - ai-free
+    - non-ai
+    - social security
+    - securities
+    - business model
+    - fashion model
+    - model y
+    - model 3
+    - model s
+    - model x
+    - regulatory framework
+    - legal framework
+    - policy framework
+    - clinical paper
+    - clinical trial
+    - paper packaging
+    - 建筑架构
+    - 组织架构
+    - 商业模式
 
 platforms:
   # --- Structured Data, Code & Open Artifacts ---

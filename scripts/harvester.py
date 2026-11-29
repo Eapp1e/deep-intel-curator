@@ -582,17 +582,44 @@ def _parse_feed_xml(xml_text: str, source_name: str, default_lang: str) -> list[
     return out
 
 
+RSS_GENERIC_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "into", "about", "over",
+    "new", "best", "top", "guide", "review", "reviews", "report", "analysis",
+    "comparison", "2024", "2025", "2026", "2027", "how", "what", "why",
+    "对比", "指南", "评测", "报告", "分析", "推荐", "最新", "2025年", "2026年",
+})
+
+TECH_ONLY_RSS_CATEGORIES = frozenset({"ai", "engineering", "security"})
+
+
 def harvest_rss_registry(
     query: str,
     limit: int = 20,
     days: int | None = None,
     *,
     category: str | None = None,
+    domain_pack: str = "universal",
+    discovered_platforms: dict[str, dict[str, Any]] | None = None,
     registry_path: Path = RESOURCES_DIR / "sources_registry.yaml",
     keyword_filter: bool = True,
 ) -> tuple[list[dict[str, Any]], str]:
     reg = load_yaml(registry_path, {}) or {}
     sources = [s for s in (reg.get("sources") or []) if s.get("feed_url")]
+
+    # Include any RSS/Atom feed URLs dynamically registered for this run (highest priority)
+    disc_feeds: list[dict[str, Any]] = []
+    for dom, prof in (discovered_platforms or {}).items():
+        f_url = str(prof.get("feed_url") or "").strip()
+        if f_url:
+            disc_feeds.append({
+                "name": prof.get("name", dom),
+                "url": f"https://{dom}",
+                "feed_url": f_url,
+                "category": "run_discovered",
+                "lang": prof.get("lang", "en"),
+                "tier": "S" if float(prof.get("authority", 7.0)) >= 9.0 else "A",
+            })
+
     if category:
         cat_l = category.lower()
         sources = [
@@ -600,10 +627,21 @@ def harvest_rss_registry(
             if cat_l in str(s.get("category", "")).lower()
             or any(cat_l in str(t).lower() for t in (s.get("tags") or []))
         ]
+    elif domain_pack == "universal":
+        # Prevent tech-only RSS feeds from polluting non-tech universal runs
+        sources = [
+            s for s in sources
+            if str(s.get("category", "")).lower() not in TECH_ONLY_RSS_CATEGORIES
+        ]
+
+    sources = disc_feeds + sources
     if not sources:
         return [], "empty"
 
-    terms = [t.lower() for t in re.findall(r"[a-zA-Z0-9\u4e00-\u9fff]{2,}", query)]
+    raw_terms = [t.lower() for t in re.findall(r"[a-zA-Z0-9\u4e00-\u9fff]{2,}", query)]
+    meaningful_terms = [t for t in raw_terms if t not in RSS_GENERIC_STOPWORDS and not re.fullmatch(r"20\d{2}", t)]
+    terms = meaningful_terms or raw_terms
+    min_hits = 2 if len(terms) >= 4 else 1
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)) if days else None
 
     def _fetch_one(src: dict[str, Any]) -> list[dict[str, Any]]:
@@ -622,7 +660,8 @@ def harvest_rss_registry(
                     continue
             if keyword_filter and terms:
                 blob = f"{item['title']} {item['snippet']}".lower()
-                if not any(t in blob for t in terms):
+                hit_cnt = sum(1 for t in terms if t in blob)
+                if hit_cnt < min_hits:
                     continue
             if src.get("tier") == "S":
                 item["perspective"] = "primary_official"
@@ -857,6 +896,8 @@ def cmd_harvest(args: argparse.Namespace) -> int:
                 limit=args.limit,
                 days=args.days,
                 category=args.category,
+                domain_pack=matrix["active_domain_pack"],
+                discovered_platforms=discovered_platforms,
                 registry_path=Path(args.registry) if args.registry else RESOURCES_DIR / "sources_registry.yaml",
                 keyword_filter=not args.no_rss_filter,
             )

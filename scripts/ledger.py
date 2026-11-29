@@ -562,8 +562,9 @@ def cmd_add_evidence(args: argparse.Namespace) -> int:
 
         ft_path = run_dir / "fulltexts" / f"{sid}.md"
         ft_exists = ft_path.exists() and ft_path.stat().st_size >= 150
+        via_browser = bool(item.get("fulltext_via_browser_or_local"))
         fulltext_read = bool(item.get("fulltext_read", ft_exists))
-        if fulltext_read and not ft_exists and not item.get("fulltext_via_browser_or_local"):
+        if fulltext_read and not ft_exists and not via_browser:
             warnings.append(f"{sid}: fulltext_read=true asserted without fulltexts/{sid}.md on disk.")
 
         f_entry = fetch_meta.get(sid, {}) if isinstance(fetch_meta, dict) else {}
@@ -593,6 +594,7 @@ def cmd_add_evidence(args: argparse.Namespace) -> int:
             "perspective": perspective,
             "source_role": source_role,
             "fulltext_read": fulltext_read,
+            "fulltext_via_browser_or_local": via_browser,
             "injection_warning": injection_warning,
             "injection_hits": injection_hits,
             "rule_score": rule_score,

@@ -506,10 +506,15 @@ def score_and_select(
                     merged_into = rep
                     break
         if merged_into is not None:
-            merged_into["corroboration_count"] = int(merged_into.get("corroboration_count", 1)) + 1
-            for ch in item.get("channels_seen", []):
-                if ch not in merged_into["channels_seen"]:
-                    merged_into["channels_seen"].append(ch)
+            new_channels = [ch for ch in item.get("channels_seen", []) if ch not in merged_into["channels_seen"]]
+            is_genuine_corroboration = bool(new_channels) or item.get("domain_tier") in {"S", "A"}
+            if is_genuine_corroboration:
+                merged_into["corroboration_count"] = int(merged_into.get("corroboration_count", 1)) + 1
+            else:
+                # Same-channel Tier B/C syndicated clone: collapse without inflating RRF corroboration!
+                merged_into["syndicated_clones_collapsed"] = int(merged_into.get("syndicated_clones_collapsed", 0)) + 1
+            for ch in new_channels:
+                merged_into["channels_seen"].append(ch)
             for p in item.get("perspectives_seen", []):
                 if p not in merged_into["perspectives_seen"]:
                     merged_into["perspectives_seen"].append(p)

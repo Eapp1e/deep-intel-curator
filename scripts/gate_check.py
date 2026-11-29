@@ -102,6 +102,7 @@ def check_breadth(run_dir: Path) -> tuple[int, dict[str, Any]]:
     missing_plan_persp = sorted(set(cfg["required_perspectives"]) - planned_persp)
 
     raw_roots = {root_domain_of(r.get("domain", "")) for r in raw_items if r.get("domain")}
+    raw_perspectives = {p for r in raw_items for p in (r.get("perspectives_seen") or []) if p}
     raw_archetypes = {
         infer_source_archetype(r.get("domain", ""), r.get("raw_url", ""), platforms)
         for r in raw_items
@@ -179,6 +180,18 @@ def check_breadth(run_dir: Path) -> tuple[int, dict[str, Any]]:
         failures.append({"check": "min_raw_root_domains", "actual": len(raw_roots), "required": min_roots})
         next_actions.append("Expand distinct root platforms across primary authoritative, structured data, deep editorial, and practitioner communities.")
 
+    min_raw_persp = min(3, len(cfg["required_perspectives"]))
+    if len(raw_perspectives) < min_raw_persp:
+        missing_rp = sorted(set(cfg["required_perspectives"]) - raw_perspectives)
+        failures.append({
+            "check": "raw_perspectives_breadth",
+            "actual": len(raw_perspectives),
+            "required": min_raw_persp,
+            "covered": sorted(raw_perspectives),
+            "missing": missing_rp,
+        })
+        next_actions.append(f"Actually ingest candidates across underrepresented perspectives {missing_rp} (not only in query_matrix.json).")
+
     if len(raw_archetypes) < min_arch:
         missing_arch = sorted(set(ARCHETYPES) - raw_archetypes)
         failures.append({
@@ -223,6 +236,7 @@ def check_breadth(run_dir: Path) -> tuple[int, dict[str, Any]]:
             "planned_queries": len(qmatrix.get("queries") or []),
             "raw_candidates": len(raw_items),
             "raw_root_domains": len(raw_roots),
+            "raw_perspectives_covered": sorted(raw_perspectives),
             "raw_archetypes_covered": sorted(raw_archetypes),
             "zh_candidates": zh_count,
             "en_candidates": en_count,
@@ -255,7 +269,23 @@ def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tup
         if c.get("source_role") == "counterevidence" or c.get("perspective") == "counterevidence"
     ]
     perspectives_covered = {c.get("perspective") for c in valid_cards if c.get("perspective")}
-    sa_fulltext_count = sum(1 for c in sa_cards if c.get("fulltext_read"))
+
+    # Anti-cheat verification: S/A fulltext_read must be backed by disk artifact, fetch_manifest, or explicit browser/local flag
+    fetch_meta = read_json(run_dir / "fetch_manifest.json", {}) or {}
+    unverified_ft_claims: list[str] = []
+    sa_fulltext_count = 0
+    for c in sa_cards:
+        if not c.get("fulltext_read"):
+            continue
+        sid = str(c.get("source_id") or "")
+        ft_file = run_dir / "fulltexts" / f"{sid}.md"
+        on_disk = bool(sid) and ft_file.exists() and ft_file.stat().st_size >= 150
+        in_manifest = bool((fetch_meta.get(sid) or {}).get("fetched_ok")) if isinstance(fetch_meta, dict) else False
+        via_browser = bool(c.get("fulltext_via_browser_or_local"))
+        if on_disk or in_manifest or via_browser:
+            sa_fulltext_count += 1
+        else:
+            unverified_ft_claims.append(c.get("evidence_id") or sid)
 
     _, platforms, _ = _load_matrix_platforms(run_dir, manifest)
     archetypes_covered = {
@@ -326,12 +356,15 @@ def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tup
         )
 
     if sa_cards and sa_ft_ratio < float(cfg["min_fulltext_ratio"]):
-        failures.append({
+        fail_entry: dict[str, Any] = {
             "check": "min_fulltext_ratio",
             "actual": round(sa_ft_ratio, 3),
             "required": float(cfg["min_fulltext_ratio"]),
-        })
-        delta_suggestions.append("Run `fetcher.py fetch` and read actual fulltext Markdown for S/A candidates instead of relying on snippets.")
+        }
+        if unverified_ft_claims:
+            fail_entry["unverified_fulltext_claims"] = unverified_ft_claims
+        failures.append(fail_entry)
+        delta_suggestions.append("Run `fetcher.py fetch` and read actual fulltext Markdown on disk for S/A candidates instead of asserting fulltext_read without artifacts.")
 
     if len(archetypes_covered) < min_archetypes:
         missing_arch = sorted(set(ARCHETYPES) - archetypes_covered)
@@ -391,6 +424,27 @@ def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tup
     return (0 if (passed or override_applied) else 2), report
 
 
+def _extract_cited_ids(text: str) -> set[str]:
+    """Extract all E# IDs from valid inline citations like [E1], [E2][E3], or [E1, E2]."""
+    ids: set[str] = set()
+    for grp in re.findall(r"\[(E\d+(?:\s*,\s*E\d+)*)\]", text):
+        for eid in re.findall(r"E\d+", grp):
+            ids.add(eid)
+    return ids
+
+
+def _split_report_body_and_appendix(text: str) -> tuple[str, str]:
+    """Separate main synthesis prose from the bibliography/scoring table appendix."""
+    m = re.search(
+        r"^##\s+.*(?:信息源评分|筛选透明|信源排行|参考信源|Source Scoring|Bibliography)",
+        text,
+        re.MULTILINE | re.IGNORECASE,
+    )
+    if not m:
+        return text, ""
+    return text[: m.start()], text[m.start() :]
+
+
 def check_report(run_dir: Path, report_path: Path) -> tuple[int, dict[str, Any]]:
     manifest = read_json(run_dir / "run_manifest.json")
     if not manifest:
@@ -399,6 +453,7 @@ def check_report(run_dir: Path, report_path: Path) -> tuple[int, dict[str, Any]]
         raise SystemExit(f"ERROR: Report file not found: {report_path}")
 
     text = report_path.read_text(encoding="utf-8")
+    body_text, _ = _split_report_body_and_appendix(text)
     cards = read_jsonl(run_dir / "evidence_cards.jsonl")
     valid_cards = {c["evidence_id"]: c for c in cards if c.get("grade") != "DROP"}
     all_cards = {c["evidence_id"]: c for c in cards}
@@ -418,45 +473,57 @@ def check_report(run_dir: Path, report_path: Path) -> tuple[int, dict[str, Any]]
         if m:
             errors.append(f"Lazy placeholder or truncation detected ({desc}): '{m.group(0)}'")
 
-    # 3. Inline citation grounding: every [E#] MUST exist in evidence_cards.jsonl with valid URL
-    cited_ids = set(re.findall(r"\[(E\d+)\]", text))
-    if not cited_ids:
-        errors.append("No inline evidence citations like [E1] found in report.")
+    # 3. Inline citation grounding: separate body citations from bibliography appendix to stop bib-only gaming!
+    cited_ids = _extract_cited_ids(text)
+    body_cited_ids = _extract_cited_ids(body_text)
+    if not body_cited_ids:
+        errors.append("No inline evidence citations like [E1] found in main report body (bibliography-only mentions do not count).")
     unknown_ids = sorted(cited_ids - set(all_cards.keys()))
     if unknown_ids:
         errors.append(f"Hallucinated / unknown evidence IDs cited: {unknown_ids}")
 
-    dropped_cited = sorted(eid for eid in cited_ids if eid in all_cards and all_cards[eid].get("grade") == "DROP")
-    if dropped_cited:
-        warnings.append(f"Dropped (<55) evidence IDs cited in main body (ensure they appear only in Drop appendix): {dropped_cited}")
+    body_dropped_cited = sorted(eid for eid in body_cited_ids if eid in all_cards and all_cards[eid].get("grade") == "DROP")
+    if body_dropped_cited:
+        errors.append(f"Dropped (<55) evidence IDs cited as evidence in main synthesis body: {body_dropped_cited}")
 
     broken_url_ids = sorted(eid for eid in cited_ids if eid in all_cards and not all_cards[eid].get("raw_url"))
     if broken_url_ids:
         errors.append(f"Cited evidence IDs missing raw_url in ledger: {broken_url_ids}")
 
-    # 4. Ensure S-grade core sources were not silently ignored
+    # 4. Ensure S-grade core sources were not silently ignored in main body
     s_grade_ids = {eid for eid, c in valid_cards.items() if c.get("grade") == "S"}
-    uncited_s = sorted(s_grade_ids - cited_ids)
+    uncited_s = sorted(s_grade_ids - body_cited_ids)
     if uncited_s:
-        warnings.append(f"High-priority S-grade evidence cards were not cited: {uncited_s}")
+        warnings.append(f"High-priority S-grade evidence cards were not cited in main body: {uncited_s}")
 
-    # 5. ECC Untrusted Source guardrail: if any cited source had prompt-injection flag, verify report notes it
+    # 5. Untrusted Source guardrail: if any cited source had prompt-injection flag, verify report notes it
     inj_cited = [eid for eid in cited_ids if eid in all_cards and all_cards[eid].get("injection_warning")]
     if inj_cited and not re.search(r"(?:注入|prompt\s*injection|操纵|不可信)", text, re.IGNORECASE):
         errors.append(
             f"Cited source(s) {inj_cited} triggered prompt-injection warning, but report does not flag/disclose it."
         )
 
-    # 6. Minimum cited independent families check
-    cited_families = {
+    # 6. Minimum cited independent families IN MAIN BODY (prevents citing only [E1] + pasting bib table!)
+    body_cited_families = {
         (all_cards[eid].get("source_family") or all_cards[eid].get("domain", ""))
-        for eid in cited_ids
+        for eid in body_cited_ids
         if eid in valid_cards
     }
-    min_cited_fam = max(3, int(manifest["thresholds"]["min_independent_domains"] * 0.6))
-    if len(cited_families) < min_cited_fam:
+    valid_families_total = {
+        (c.get("source_family") or c.get("domain", ""))
+        for c in valid_cards.values()
+        if c.get("domain")
+    }
+    hard_min_body_fam = min(len(valid_families_total), max(3, int(manifest["thresholds"]["min_independent_domains"] * 0.4)))
+    rec_body_fam = min(len(valid_families_total), max(3, int(manifest["thresholds"]["min_independent_domains"] * 0.6)))
+    if valid_families_total and len(body_cited_families) < hard_min_body_fam:
+        errors.append(
+            f"Main report body only cites {len(body_cited_families)} independent source families "
+            f"(minimum required in prose is {hard_min_body_fam}; bibliography table does not count)."
+        )
+    elif len(body_cited_families) < rec_body_fam:
         warnings.append(
-            f"Report only cites {len(cited_families)} independent source families (recommended >= {min_cited_fam})."
+            f"Main report body cites {len(body_cited_families)} independent source families (recommended >= {rec_body_fam})."
         )
 
     # 7. Coverage override disclosure check
@@ -487,7 +554,8 @@ def check_report(run_dir: Path, report_path: Path) -> tuple[int, dict[str, Any]]
         "report_path": str(report_path),
         "passed": passed,
         "cited_evidence_count": len(cited_ids),
-        "cited_independent_families": len(cited_families),
+        "body_cited_evidence_count": len(body_cited_ids),
+        "cited_independent_families": len(body_cited_families),
         "non_ws_chars": non_ws_chars,
         "errors": errors,
         "warnings": warnings,
