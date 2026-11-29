@@ -39,7 +39,7 @@ tier_s:
   - lilianweng.github.io
   - krebsonsecurity.com
 
-# Tier A (15 pts): Reputable vertical media, respected engineering blogs, deep newsletters, serious journalism
+# Tier A (15 pts): Reputable vertical media, respected engineering blogs, deep newsletters, serious journalism & top tech hubs
 tier_a:
   - reuters.com
   - apnews.com
@@ -77,16 +77,20 @@ tier_a:
   - coolshell.cn
   - tldr.tech
   - paulgraham.com
-
-# Tier B (10 pts): High-signal communities, mainstream tech news, mixed UGC requiring semantic verification
-tier_b:
   - news.ycombinator.com
-  - reddit.com
+  - linux.do
   - v2ex.com
+
+# Tier B (10 pts): High-volume communities & mainstream hubs (high breadth/discussion; verify quality in Stage 3b)
+tier_b:
+  - reddit.com
+  - zhihu.com
+  - xiaohongshu.com
   - juejin.cn
+  - mp.weixin.qq.com
+  - bilibili.com
   - dev.to
   - stackoverflow.com
-  - zhihu.com
   - techcrunch.com
   - theverge.com
   - wired.com

@@ -212,6 +212,65 @@ def harvest_github(query: str, limit: int = 10, days: int | None = None) -> tupl
     return items, "ok" if items else "empty"
 
 
+def harvest_hf_papers(query: str, limit: int = 10, days: int | None = None) -> tuple[list[dict[str, Any]], str]:
+    """Keyless Hugging Face Daily Papers JSON collector (trending AI papers with community upvotes)."""
+    try:
+        resp = requests.get(
+            "https://huggingface.co/api/daily_papers",
+            params={"limit": min(60, max(25, limit * 4))},
+            headers=HEADERS,
+            timeout=15,
+        )
+        resp.raise_for_status()
+        rows = resp.json()
+        if not isinstance(rows, list):
+            return [], "error: unexpected response"
+    except Exception as exc:
+        return [], f"error: {exc}"
+
+    terms = [t.lower() for t in re.findall(r"[a-zA-Z0-9\u4e00-\u9fff]{2,}", query)]
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)) if days else None
+
+    matched: list[dict[str, Any]] = []
+    fallback: list[dict[str, Any]] = []
+    for idx, row in enumerate(rows, 1):
+        paper = row.get("paper") or {}
+        pid = paper.get("id") or ""
+        title = _clean_text(row.get("title") or paper.get("title"), 240)
+        summary = _clean_text(row.get("summary") or paper.get("summary"), 600)
+        pub = str(row.get("publishedAt") or paper.get("publishedAt") or "")[:10]
+        if cutoff and pub:
+            dt = parse_date_utc(pub)
+            if dt and dt < cutoff:
+                continue
+        if not pid or not title:
+            continue
+        authors = [a.get("name", "") for a in (paper.get("authors") or []) if isinstance(a, dict)]
+        item = {
+            "title": title,
+            "url": f"https://arxiv.org/abs/{pid}",
+            "snippet": summary,
+            "author": ", ".join(a for a in authors[:3] if a),
+            "publisher": "Hugging Face Daily Papers",
+            "published_at": pub,
+            "channel": "hf_papers",
+            "perspective": "primary_official",
+            "rank": idx,
+            "engagement": {
+                "upvotes": int(paper.get("upvotes") or row.get("upvotes") or 0),
+                "comments": int(row.get("numComments") or 0),
+            },
+        }
+        blob = f"{title} {summary}".lower()
+        if not terms or any(t in blob for t in terms):
+            matched.append(item)
+        else:
+            fallback.append(item)
+
+    chosen = matched[:limit] if matched else fallback[: min(limit, 5)]
+    return chosen, ("ok" if chosen else "empty")
+
+
 def harvest_reddit(query: str, limit: int = 10, days: int | None = None) -> tuple[list[dict[str, Any]], str]:
     t_param = "all"
     if days is not None:
@@ -222,17 +281,24 @@ def harvest_reddit(query: str, limit: int = 10, days: int | None = None) -> tupl
         elif days <= 366:
             t_param = "year"
     hdrs = {"User-Agent": "deep-intel-curator/0.1 (research skill)"}
-    try:
-        resp = requests.get(
-            "https://www.reddit.com/search.json",
-            params={"q": query, "sort": "relevance", "t": t_param, "limit": min(25, limit)},
-            headers=hdrs,
-            timeout=12,
-        )
-        resp.raise_for_status()
-        children = resp.json().get("data", {}).get("children", [])
-    except Exception as exc:
-        return [], f"error: {exc}"
+    children: list[dict[str, Any]] = []
+    last_err = ""
+    for base in ("https://www.reddit.com/search.json", "https://old.reddit.com/search.json"):
+        try:
+            resp = requests.get(
+                base,
+                params={"q": query, "sort": "relevance", "t": t_param, "limit": min(25, limit)},
+                headers=hdrs,
+                timeout=10,
+            )
+            resp.raise_for_status()
+            children = resp.json().get("data", {}).get("children", [])
+            last_err = ""
+            break
+        except Exception as exc:
+            last_err = str(exc)
+    if last_err and not children:
+        return [], f"blocked_use_site_search (site:reddit.com {query}): {last_err[:90]}"
 
     items: list[dict[str, Any]] = []
     for idx, ch in enumerate(children[:limit], 1):
@@ -718,6 +784,7 @@ def harvest_brave(query: str, limit: int = 10, days: int | None = None) -> tuple
 COLLECTORS = {
     "hackernews": harvest_hackernews,
     "arxiv": harvest_arxiv,
+    "hf_papers": harvest_hf_papers,
     "github": harvest_github,
     "reddit": harvest_reddit,
     "v2ex": harvest_v2ex,
@@ -730,27 +797,43 @@ COLLECTORS = {
     "brave": harvest_brave,
 }
 
-DEFAULT_CHANNELS = ["hackernews", "arxiv", "github", "reddit", "v2ex", "juejin", "rss"]
+DEFAULT_CHANNELS = ["hackernews", "arxiv", "hf_papers", "github", "v2ex", "juejin", "rss"]
 
 
 def cmd_harvest(args: argparse.Namespace) -> int:
-    channels = [c.strip().lower() for c in args.channels.split(",") if c.strip()]
-    if "all" in channels:
-        channels = list(COLLECTORS.keys())
+    matrix = load_yaml(RESOURCES_DIR / "source_matrix.yaml", {}) or {}
+    intent_bundles = matrix.get("intent_bundles") or {}
+    recommended_site_queries: list[str] = []
+
+    if args.intent and args.intent in intent_bundles and args.channels == "default":
+        bundle = intent_bundles[args.intent]
+        channels = [c for c in (bundle.get("channel_a") or DEFAULT_CHANNELS) if c in COLLECTORS]
+        for lang_sites in (bundle.get("channel_b_sites") or {}).values():
+            for site_expr in lang_sites:
+                recommended_site_queries.append(f"{site_expr} {args.query}")
+    elif args.channels == "default":
+        channels = list(DEFAULT_CHANNELS)
+        bundle = intent_bundles.get("general") or {}
+        for lang_sites in (bundle.get("channel_b_sites") or {}).values():
+            for site_expr in lang_sites:
+                recommended_site_queries.append(f"{site_expr} {args.query}")
+    else:
+        channels = [c.strip().lower() for c in args.channels.split(",") if c.strip()]
+        if "all" in channels:
+            channels = list(COLLECTORS.keys())
+
     unknown = [c for c in channels if c not in COLLECTORS]
     if unknown:
         raise SystemExit(f"ERROR: Unknown channel(s): {unknown}. Valid: {sorted(COLLECTORS)}")
 
-    # Auto-append configured L1 adapters when using default channels
     if args.channels == "default":
-        channels = list(DEFAULT_CHANNELS)
         for env_key, ch in (
             ("SEARXNG_URL", "searxng"),
             ("TAVILY_API_KEY", "tavily"),
             ("EXA_API_KEY", "exa"),
             ("BRAVE_API_KEY", "brave"),
         ):
-            if os.environ.get(env_key):
+            if os.environ.get(env_key) and ch not in channels:
                 channels.append(ch)
 
     all_items: list[dict[str, Any]] = []
@@ -841,6 +924,8 @@ def cmd_harvest(args: argparse.Namespace) -> int:
         "total_items": len(all_items),
         "channels": channel_report,
     }
+    if recommended_site_queries:
+        output["recommended_channel_b_breadth_queries"] = recommended_site_queries
     if ingest_summary:
         output["ingest_summary"] = ingest_summary
     if not args.run_dir and not args.out:
@@ -860,6 +945,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--channels",
         default="default",
         help="Comma-separated channels (default, all, or subset of: " + ",".join(sorted(COLLECTORS)) + ")",
+    )
+    ph.add_argument(
+        "--intent",
+        choices=["general", "projects_tools", "research_papers", "industry_news", "product_experience"],
+        help="Auto-select Channel A sources and Channel B site-scoped breadth queries from source_matrix.yaml",
     )
     ph.add_argument("--limit", type=int, default=10, help="Max items per channel")
     ph.add_argument("--days", type=int, help="Optional recency lookback window in days")

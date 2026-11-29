@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Stage 3a Deterministic Rule Scoring, Deduplication, RRF Fusion, and Diversity Selection.
+"""Stage 3a Deterministic Rule Scoring, Deduplication, RRF Fusion, and Breadth-First Selection.
 
-Ported/adapted from mvanhorn/last30days-skill (MIT):
-- Standard Reciprocal Rank Fusion (RRF, K=60) across (channel, perspective) streams
-- CJK-aware hybrid trigram/token near-duplicate clustering (collapsing syndicated clones)
-- Per-platform log1p engagement weighting & reference scaling (signals.py)
-- Diversity-preserving Top-K pool reservation across all orthogonal perspectives
+Upgraded features:
+- 5-factor source intelligence scoring via resources/source_matrix.yaml
+  (authority, comprehensiveness, discussion_volume, info_volume, signal_to_noise)
+- Neutral engagement parity for no-vote primary academic/official domains (e.g. arXiv)
+- Standard Reciprocal Rank Fusion (RRF, K=60) + CJK/EN near-duplicate clustering
+- Two-layer diversity reservation (orthogonal perspectives + source archetypes)
+- Per-root-domain soft cap so high-star platforms (e.g. GitHub) never crowd out papers/communities
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -35,10 +38,17 @@ from _common import (
 
 ensure_utf8_stdio()
 
+ARCHETYPES = [
+    "official_academic",
+    "code_ecosystem",
+    "deep_editorial",
+    "high_discussion_community",
+]
+
 # Per-platform weighted log1p engagement formulas & upper reference ceilings
-# Adapted directly from mvanhorn/last30days-skill/scripts/lib/signals.py
 ENGAGEMENT_WEIGHTS: dict[str, list[tuple[str, float]]] = {
     "hackernews": [("points", 0.55), ("comments", 0.45)],
+    "hf_papers": [("upvotes", 0.65), ("comments", 0.35)],
     "reddit": [("score", 0.55), ("num_comments", 0.45)],
     "github": [("stars", 0.65), ("forks", 0.20), ("comments", 0.15)],
     "v2ex": [("replies", 1.0)],
@@ -49,15 +59,39 @@ ENGAGEMENT_WEIGHTS: dict[str, list[tuple[str, float]]] = {
 }
 
 PLATFORM_LOG_REF: dict[str, float] = {
-    "hackernews": 6.2,   # ~log1p(500)
-    "reddit": 7.6,       # ~log1p(2000)
-    "github": 9.2,       # ~log1p(10000)
-    "v2ex": 4.8,         # ~log1p(120)
-    "juejin": 6.8,       # weighted views+likes scale
-    "devto": 5.5,        # ~log1p(250)
+    "hackernews": 6.2,
+    "hf_papers": 4.8,
+    "reddit": 7.6,
+    "github": 9.2,
+    "v2ex": 4.8,
+    "juejin": 6.8,
+    "devto": 5.5,
     "x": 9.2,
     "youtube": 10.3,
 }
+
+# Primary/editorial domains that have no public upvote/star counter receive fair engagement parity
+NO_ENGAGEMENT_PARITY_DOMAINS = frozenset({
+    "arxiv.org",
+    "openreview.net",
+    "openai.com",
+    "deepmind.google",
+    "anthropic.com",
+    "ai.meta.com",
+    "nature.com",
+    "science.org",
+    "ieee.org",
+    "acm.org",
+    "lilianweng.github.io",
+    "martinfowler.com",
+    "simonwillison.net",
+    "interconnects.ai",
+    "importai.substack.com",
+    "metr.org",
+    "reuters.com",
+    "ft.com",
+    "caixin.com",
+})
 
 CLICKBAIT_PATTERNS = [
     re.compile(r"(?i)\b(shocking|unbelievable|you won't believe|secret trick|10x overnight|miracle)\b"),
@@ -67,21 +101,35 @@ CLICKBAIT_PATTERNS = [
 SIGNAL_DATA_PATTERNS = [
     re.compile(r"\b\d+(?:\.\d+)?%"),
     re.compile(r"\b(?:benchmark|ablation|latency|throughput|dataset|github\.com|arxiv|doi|rfc|v\d+\.\d+)\b", re.I),
-    re.compile(r"(实测|基准测试|源码|架构|论文|财报|数据对比|吞吐|延迟|复现)"),
+    re.compile(r"(实测|基准测试|源码|架构|论文|财报|数据对比|吞吐|延迟|复现|避坑|测评)"),
 ]
 
 
-def _load_domain_rules(tiers_path: Path, registry_path: Path, profile_path: Path) -> dict[str, Any]:
+def root_domain_of(domain: str) -> str:
+    parts = [p for p in (domain or "").lower().split(".") if p]
+    if len(parts) >= 3 and parts[-2] in {"co", "com", "org", "gov", "edu", "ac", "net"}:
+        return ".".join(parts[-3:])
+    if len(parts) >= 2:
+        return ".".join(parts[-2:])
+    return domain.lower()
+
+
+def _load_domain_rules(
+    tiers_path: Path,
+    registry_path: Path,
+    profile_path: Path,
+    matrix_path: Path,
+) -> dict[str, Any]:
     tiers = load_yaml(tiers_path, {}) or {}
     registry = load_yaml(registry_path, {}) or {}
     profile = load_yaml(profile_path, {}) or {}
+    matrix = load_yaml(matrix_path, {}) or {}
 
     tier_map: dict[str, str] = {}
     for tier_key, label in (("tier_s", "S"), ("tier_a", "A"), ("tier_b", "B"), ("tier_c", "C")):
         for dom in tiers.get(tier_key, []) or []:
             tier_map[str(dom).strip().lower()] = label
 
-    # Registry trusted sources automatically get at least Tier A (or their declared tier)
     for src in registry.get("sources", []) or []:
         dom = extract_domain(src.get("url") or src.get("feed_url") or "")
         if not dom:
@@ -97,7 +145,39 @@ def _load_domain_rules(tiers_path: Path, registry_path: Path, profile_path: Path
     blacklist = {str(d).strip().lower() for d in (tiers.get("blacklist", []) or [])}
     blacklist.update(str(d).strip().lower() for d in (profile.get("blocked_domains", []) or []))
 
-    return {"tier_map": tier_map, "blacklist": blacklist, "profile": profile}
+    platforms = {
+        str(k).strip().lower(): v
+        for k, v in (matrix.get("platforms") or {}).items()
+        if isinstance(v, dict)
+    }
+    factor_weights = matrix.get("factor_weights") or {
+        "authority": 0.30,
+        "comprehensiveness": 0.20,
+        "discussion_volume": 0.20,
+        "info_volume": 0.15,
+        "signal_to_noise": 0.15,
+    }
+
+    return {
+        "tier_map": tier_map,
+        "blacklist": blacklist,
+        "profile": profile,
+        "platforms": platforms,
+        "factor_weights": factor_weights,
+    }
+
+
+def _match_domain_key(domain: str, mapping: dict[str, Any]) -> Any:
+    if not domain:
+        return None
+    if domain in mapping:
+        return mapping[domain]
+    parts = domain.split(".")
+    for i in range(1, len(parts) - 1):
+        sub = ".".join(parts[i:])
+        if sub in mapping:
+            return mapping[sub]
+    return None
 
 
 def _match_domain_set(domain: str, domain_set: set[str]) -> bool:
@@ -112,21 +192,37 @@ def _match_domain_set(domain: str, domain_set: set[str]) -> bool:
     return False
 
 
-def _authority_score(domain: str, url: str, tier_map: dict[str, str]) -> tuple[str, float]:
-    # Exact or suffix match in tier_map
-    matched_tier: str | None = None
-    if domain in tier_map:
-        matched_tier = tier_map[domain]
-    else:
-        parts = domain.split(".")
-        for i in range(1, len(parts) - 1):
-            sub = ".".join(parts[i:])
-            if sub in tier_map:
-                matched_tier = tier_map[sub]
-                break
+def infer_source_archetype(domain: str, url: str, platforms: dict[str, dict[str, Any]]) -> str:
+    prof = _match_domain_key(domain, platforms)
+    if isinstance(prof, dict) and prof.get("archetype") in ARCHETYPES:
+        return str(prof["archetype"])
+    d = (domain or "").lower()
+    if d in {"github.com", "gitlab.com", "huggingface.co", "paperswithcode.com"}:
+        return "code_ecosystem"
+    if (
+        d in {"arxiv.org", "openreview.net", "semanticscholar.org", "nature.com", "science.org", "ieee.org", "acm.org"}
+        or d.endswith((".gov", ".gov.cn", ".edu", ".edu.cn", ".ac.uk"))
+        or d.startswith(("docs.", "developer.", "developers.", "spec.", "research."))
+    ):
+        return "official_academic"
+    if d in {
+        "news.ycombinator.com", "reddit.com", "v2ex.com", "linux.do", "zhihu.com",
+        "xiaohongshu.com", "juejin.cn", "lobste.rs", "x.com", "twitter.com", "dev.to",
+    }:
+        return "high_discussion_community"
+    return "deep_editorial"
 
+
+def _authority_and_matrix_score(
+    domain: str,
+    url: str,
+    tier_map: dict[str, str],
+    platforms: dict[str, dict[str, Any]],
+    factor_weights: dict[str, float],
+) -> tuple[str, float, str, dict[str, float] | None]:
+    archetype = infer_source_archetype(domain, url, platforms)
+    matched_tier = _match_domain_key(domain, tier_map)
     if matched_tier is None:
-        # Structural heuristics for authoritative primary sites
         if domain.endswith((".gov", ".gov.cn", ".edu", ".edu.cn", ".ac.uk")):
             matched_tier = "S"
         elif domain.startswith(("docs.", "developer.", "developers.", "spec.", "research.")):
@@ -136,32 +232,45 @@ def _authority_score(domain: str, url: str, tier_map: dict[str, str]) -> tuple[s
         else:
             matched_tier = "C"
 
-    points = {"S": 20.0, "A": 15.0, "B": 10.0, "C": 5.0}[matched_tier]
-    return matched_tier, points
+    prof = _match_domain_key(domain, platforms)
+    if isinstance(prof, dict):
+        factors = {
+            k: float(prof.get(k, 7.0))
+            for k in ("authority", "comprehensiveness", "discussion_volume", "info_volume", "signal_to_noise")
+        }
+        weighted_10 = sum(factors[k] * float(factor_weights.get(k, 0.2)) for k in factors)
+        pts = round(min(20.0, max(5.0, weighted_10 * 2.0)), 2)
+        return matched_tier, pts, archetype, factors
+
+    tier_points = {"S": 19.0, "A": 15.0, "B": 11.0, "C": 6.0}[matched_tier]
+    return matched_tier, tier_points, archetype, None
 
 
-def _engagement_score(item: dict[str, Any], max_points: float = 8.0) -> float:
+def _engagement_score(item: dict[str, Any], domain: str, max_points: float = 8.0) -> float:
     eng = item.get("engagement") or {}
-    if not eng:
-        return 0.0
     channels = item.get("channels_seen") or ["web"]
     best_norm = 0.0
-    for ch in channels:
-        weights = ENGAGEMENT_WEIGHTS.get(ch)
-        if weights:
-            weighted = sum(log1p_safe(eng.get(field)) * w for field, w in weights)
-            if weighted > 0:
-                ref = PLATFORM_LOG_REF.get(ch, 7.6)
-                best_norm = max(best_norm, min(1.0, weighted / ref))
-    if best_norm == 0.0:
-        # Generic fallback for score/likes/stars/upvotes
-        generic_val = max(
-            (log1p_safe(eng.get(k)) for k in ("score", "points", "stars", "likes", "upvotes", "replies", "comments")),
-            default=0.0,
-        )
-        if generic_val > 0:
-            best_norm = min(1.0, generic_val / 7.6)
-    return round(best_norm * max_points, 2)
+    if eng:
+        for ch in channels:
+            weights = ENGAGEMENT_WEIGHTS.get(ch)
+            if weights:
+                weighted = sum(log1p_safe(eng.get(field)) * w for field, w in weights)
+                if weighted > 0:
+                    ref = PLATFORM_LOG_REF.get(ch, 7.6)
+                    best_norm = max(best_norm, min(1.0, weighted / ref))
+        if best_norm == 0.0:
+            generic_val = max(
+                (log1p_safe(eng.get(k)) for k in ("score", "points", "stars", "likes", "upvotes", "replies", "comments")),
+                default=0.0,
+            )
+            if generic_val > 0:
+                best_norm = min(1.0, generic_val / 7.6)
+    if best_norm > 0.0:
+        return round(best_norm * max_points, 2)
+    # Engagement parity for authoritative primary/editorial platforms that have no star/vote counters
+    if _match_domain_set(domain, set(NO_ENGAGEMENT_PARITY_DOMAINS)) or domain.endswith((".edu", ".gov")):
+        return round(max_points * 0.40, 2)  # 3.2 pts parity baseline
+    return 0.0
 
 
 def _signal_density_score(item: dict[str, Any], max_points: float = 5.0) -> float:
@@ -169,13 +278,11 @@ def _signal_density_score(item: dict[str, Any], max_points: float = 5.0) -> floa
     snippet = item.get("snippet", "")
     combined = f"{title} {snippet}"
 
-    score = 2.5  # Neutral midpoint
-    # Positive signal density markers
+    score = 2.5
     data_hits = sum(1 for pat in SIGNAL_DATA_PATTERNS if pat.search(combined))
     score += min(2.0, data_hits * 0.75)
     if len(snippet) >= 180:
         score += 0.5
-    # Negative clickbait / thin noise markers
     clickbait_hits = sum(1 for pat in CLICKBAIT_PATTERNS if pat.search(title))
     score -= min(2.5, clickbait_hits * 1.25)
     if len(title) < 8:
@@ -185,19 +292,16 @@ def _signal_density_score(item: dict[str, Any], max_points: float = 5.0) -> floa
 
 
 def _compute_rrf_scores(items: list[dict[str, Any]]) -> dict[str, float]:
-    """Compute Reciprocal Rank Fusion score across every (channel:perspective) stream."""
     raw_rrf: dict[str, float] = {}
     for item in items:
         sid = item["source_id"]
         ranks = item.get("stream_ranks") or {"web:domain_analysis": 10}
         rrf_sum = sum(1.0 / (RRF_K + max(1, int(rank))) for rank in ranks.values())
-        # Mild bonus for genuine cross-channel corroboration
         corrob = max(1, int(item.get("corroboration_count", 1)))
         rrf_sum *= 1.0 + 0.25 * min(3, corrob - 1)
         raw_rrf[sid] = rrf_sum
 
     max_val = max(raw_rrf.values(), default=1.0) or 1.0
-    # Normalize RRF contribution into [0, 7.0]
     return {sid: round((val / max_val) * 7.0, 2) for sid, val in raw_rrf.items()}
 
 
@@ -209,6 +313,7 @@ def score_and_select(
     tiers_path: Path = RESOURCES_DIR / "domain_tiers.yaml",
     registry_path: Path = RESOURCES_DIR / "sources_registry.yaml",
     profile_path: Path = RESOURCES_DIR / "profile.yaml",
+    matrix_path: Path = RESOURCES_DIR / "source_matrix.yaml",
     half_life_override: float | None = None,
     dedup_threshold: float = 0.72,
     top_k_override: int | None = None,
@@ -217,16 +322,20 @@ def score_and_select(
     half_life = half_life_override if half_life_override is not None else float(cfg["half_life_days"])
     top_k = top_k_override if top_k_override is not None else int(cfg["top_k_fetch"])
     min_per_persp = int(cfg["min_per_perspective"])
-    max_per_domain = int(cfg["max_per_domain"])
+    max_per_family = int(cfg["max_per_domain"])
+    # Soft cap per root platform (e.g. github.com or arxiv.org <= ~28% of Top-K, minimum 3)
+    max_per_root = max(3, math.ceil(top_k * 0.28))
 
-    rules = _load_domain_rules(tiers_path, registry_path, profile_path)
+    rules = _load_domain_rules(tiers_path, registry_path, profile_path, matrix_path)
     tier_map = rules["tier_map"]
     blacklist = rules["blacklist"]
+    platforms = rules["platforms"]
+    factor_weights = rules["factor_weights"]
 
     dropped: list[dict[str, Any]] = []
     eligible: list[dict[str, Any]] = []
 
-    # Pass 1: Blacklist filtering (Tier D content farms / blocked domains)
+    # Pass 1: Blacklist filtering
     for row in raw_items:
         dom = row.get("domain") or extract_domain(row.get("raw_url", ""))
         if _match_domain_set(dom, blacklist):
@@ -241,14 +350,19 @@ def score_and_select(
             continue
         item = dict(row)
         item["domain"] = dom
+        item["root_domain"] = root_domain_of(dom)
         item["source_family"] = item.get("source_family") or extract_source_family(item.get("raw_url", ""), item.get("publisher"))
-        tier, auth_pts = _authority_score(dom, item.get("raw_url", ""), tier_map)
+        tier, auth_pts, archetype, factors = _authority_and_matrix_score(
+            dom, item.get("raw_url", ""), tier_map, platforms, factor_weights
+        )
         item["domain_tier"] = tier
+        item["source_archetype"] = archetype
+        if factors:
+            item["source_factors"] = factors
         item["_auth_pts"] = auth_pts
         eligible.append(item)
 
-    # Pass 2: CJK-aware near-duplicate clustering (keep highest-authority copy, merge corroboration)
-    # Sort so highest-authority & richer snippet items become cluster anchors first
+    # Pass 2: CJK-aware near-duplicate clustering
     eligible.sort(
         key=lambda x: (-x["_auth_pts"], -int(x.get("corroboration_count", 1)), -len(x.get("snippet", "")), x["source_id"])
     )
@@ -293,14 +407,14 @@ def score_and_select(
         auth_pts = float(item.pop("_auth_pts"))
         rec_pts = recency_decay_score(item.get("published_at"), anchor_date, half_life_days=half_life, max_points=10.0)
         rrf_pts = rrf_map.get(sid, 0.0)
-        eng_pts = _engagement_score(item, max_points=8.0)
+        eng_pts = _engagement_score(item, item["domain"], max_points=8.0)
         corrob_eng_pts = round(min(15.0, rrf_pts + eng_pts), 2)
         sig_pts = _signal_density_score(item, max_points=5.0)
         rule_total = round(min(50.0, auth_pts + rec_pts + corrob_eng_pts + sig_pts), 2)
 
         item["rule_score"] = rule_total
         item["rule_score_breakdown"] = {
-            "authority": auth_pts,
+            "authority_5factor": auth_pts,
             "recency": rec_pts,
             "rrf_corroboration": rrf_pts,
             "engagement": eng_pts,
@@ -312,22 +426,27 @@ def score_and_select(
 
     scored.sort(key=lambda x: (-x["rule_score"], -int(x.get("corroboration_count", 1)), x["source_id"]))
 
-    # Pass 4: Diversity-preserving Top-K selection (adapted from last30days/cluster_diversity.py)
+    # Pass 4: Breadth-First Two-Layer Diversity Reservation + Per-Root-Domain Cap
     selected_ids: set[str] = set()
     family_counts: dict[str, int] = {}
+    root_counts: dict[str, int] = {}
 
-    def _try_select(cand: dict[str, Any]) -> bool:
+    def _try_select(cand: dict[str, Any], *, enforce_root_cap: bool = True) -> bool:
         sid = cand["source_id"]
         if sid in selected_ids or len(selected_ids) >= top_k:
             return False
         fam = cand.get("source_family") or cand.get("domain", "")
-        if family_counts.get(fam, 0) >= max_per_domain:
+        root = cand.get("root_domain") or root_domain_of(cand.get("domain", ""))
+        if family_counts.get(fam, 0) >= max_per_family:
+            return False
+        if enforce_root_cap and root_counts.get(root, 0) >= max_per_root:
             return False
         selected_ids.add(sid)
         family_counts[fam] = family_counts.get(fam, 0) + 1
+        root_counts[root] = root_counts.get(root, 0) + 1
         return True
 
-    # First reserve min_per_perspective slots for every orthogonal perspective
+    # Layer 1: Reserve seats across all 5 orthogonal perspectives
     for persp in PERSPECTIVES:
         taken = 0
         for cand in scored:
@@ -337,11 +456,29 @@ def score_and_select(
                     if taken >= min_per_persp:
                         break
 
-    # Fill remaining Top-K slots globally by rule_score
+    # Layer 2: Guarantee representation across all 4 source archetypes (Breadth-First!)
+    for arch in ARCHETYPES:
+        taken = sum(1 for c in scored if c["source_id"] in selected_ids and c.get("source_archetype") == arch)
+        for cand in scored:
+            if taken >= 2:
+                break
+            if cand.get("source_archetype") == arch:
+                if _try_select(cand):
+                    taken += 1
+
+    # Layer 3: Fill remaining Top-K globally obeying root-domain cap
     for cand in scored:
         if len(selected_ids) >= top_k:
             break
-        _try_select(cand)
+        _try_select(cand, enforce_root_cap=True)
+
+    # Layer 4: Only relax root cap for tiny single-domain corpora (< min(6, top_k))
+    min_viable = min(6, top_k, len(scored))
+    if len(selected_ids) < min_viable:
+        for cand in scored:
+            if len(selected_ids) >= min_viable:
+                break
+            _try_select(cand, enforce_root_cap=False)
 
     for rank_idx, cand in enumerate(scored, 1):
         cand["rule_rank"] = rank_idx
@@ -367,6 +504,7 @@ def cmd_score(args: argparse.Namespace) -> int:
         tiers_path=Path(args.domain_tiers) if args.domain_tiers else RESOURCES_DIR / "domain_tiers.yaml",
         registry_path=Path(args.registry) if args.registry else RESOURCES_DIR / "sources_registry.yaml",
         profile_path=Path(args.profile) if args.profile else RESOURCES_DIR / "profile.yaml",
+        matrix_path=Path(args.source_matrix) if args.source_matrix else RESOURCES_DIR / "source_matrix.yaml",
         half_life_override=args.half_life,
         dedup_threshold=args.dedup_threshold,
         top_k_override=args.top_k,
@@ -379,9 +517,15 @@ def cmd_score(args: argparse.Namespace) -> int:
 
     selected = [s for s in scored if s["selected_for_fetch"]]
     persp_counts: dict[str, int] = {}
+    arch_counts: dict[str, int] = {}
+    root_counts: dict[str, int] = {}
     for s in selected:
         for p in s.get("perspectives_seen", []):
             persp_counts[p] = persp_counts.get(p, 0) + 1
+        a = s.get("source_archetype", "deep_editorial")
+        arch_counts[a] = arch_counts.get(a, 0) + 1
+        rd = s.get("root_domain", s.get("domain", ""))
+        root_counts[rd] = root_counts.get(rd, 0) + 1
 
     print(json.dumps({
         "status": "ok",
@@ -391,11 +535,14 @@ def cmd_score(args: argparse.Namespace) -> int:
         "scored_unique_count": len(scored),
         "selected_for_fetch": len(selected),
         "selected_perspectives": persp_counts,
+        "selected_archetypes": arch_counts,
+        "selected_root_domains": root_counts,
         "top_5_preview": [
             {
                 "source_id": s["source_id"],
                 "rule_score": s["rule_score"],
                 "tier": s["domain_tier"],
+                "archetype": s.get("source_archetype"),
                 "domain": s["domain"],
                 "title": s["title"][:70],
             }
@@ -406,10 +553,10 @@ def cmd_score(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="scorer.py", description="Deterministic rule scoring, dedup, RRF, and diversity selection")
+    p = argparse.ArgumentParser(prog="scorer.py", description="Deterministic 5-factor rule scoring, dedup, RRF, and breadth-first selection")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    ps = sub.add_parser("score", help="Score raw_items.jsonl and select Top-K candidates for fulltext fetch")
+    ps = sub.add_parser("score", help="Score raw_items.jsonl and select balanced Top-K candidates for fulltext fetch")
     ps.add_argument("--run-dir", required=True)
     ps.add_argument("--half-life", type=float, help="Override recency half-life in days")
     ps.add_argument("--dedup-threshold", type=float, default=0.72)
@@ -417,6 +564,7 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--domain-tiers", help="Custom domain_tiers.yaml path")
     ps.add_argument("--registry", help="Custom sources_registry.yaml path")
     ps.add_argument("--profile", help="Custom profile.yaml path")
+    ps.add_argument("--source-matrix", help="Custom source_matrix.yaml path")
     ps.set_defaults(func=cmd_score)
     return p
 

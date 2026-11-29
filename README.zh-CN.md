@@ -26,9 +26,9 @@
 
 | 传统 AI 搜索痛点 | `deep-intel-curator` 的工程化解法 |
 | :--- | :--- |
-| 单一视角浅搜、遗漏关键盲区 | **5 维正交检索矩阵硬检查**：`ledger.py plan` 强制覆盖一手官方、垂直分析、社区体感、量化数据与**反面质疑**（缺任一必需视角直接返回 `Exit 2` 拒绝） |
+| 单一视角浅搜、信源广度不足 | **先广度后深度的五维信源路由矩阵**：内置 `source_matrix.yaml` 按权威度、全面度、讨论量、信息数量、信噪比五维画像，通过 `registry_cli.py breadth-plan` 覆盖 `GitHub`、`Hugging Face`、`arXiv`、`Linux.do`、`V2EX`、`知乎`、`小红书`、`HN`、`Reddit` 等四类信源生态后再定向深挖 |
 | 只看摘要不读原文 | **分级正文穿透抽取**：`fetcher.py` 将清洗后的 Markdown 落盘，`fulltext_read` 比例直接纳入覆盖度硬门禁校验 |
-| SEO 农场与重复通稿刷屏 | **黑名单过滤 + 中英文近重复聚类 + RRF 融合**：`scorer.py` 自动剔除低质站点、合并跨站洗稿并累加跨源印证次数、为每个正交视角强制保留席位 |
+| SEO 农场刷屏与单平台霸榜 | **五维信源打分 + 中英文近重复聚类 + RRF + 单根域软上限**：`scorer.py` 剔除内容农场、给无投票源（如 arXiv）提供均势补偿、限制单根域占比 ≤ 28%，并按五视角 × 四原型双层保底选池 |
 | 大模型拍脑袋打分漂移 | **两段式可解释 100 分体系**：Python 确定性规则初筛（0–50 分）+ LLM 原文分批精读深度评估（0–50 分） |
 | 提前收尾、编造链接、截断敷衍 | **双阶段硬门禁脚本**：`gate_check.py --stage coverage` 不达标强制触发 Delta 补搜；`--stage report` 拦截幻觉 `[E#]` 引用、中英文截断占位符与未披露的注入风险 |
 | 每次调研从零开始、信源无法沉淀 | **自进化信源库飞轮**：`registry_cli.py` 自动提名本次新发现的 S/A 级优质信源写入 `sources_registry.yaml`，并支持 OPML 2.0 双向导出 |
@@ -190,6 +190,7 @@ deep-intel-curator/
 │   ├── scoring-rubric.md
 │   └── report-templates.md
 ├── resources/                       # 可自定义领域与偏好配置
+│   ├── source_matrix.yaml           # 五维信源评估矩阵与分意图广度路由包（含 Linux.do/知乎/小红书/V2EX/GitHub）
 │   ├── sources_registry.yaml        # 预置 29 个中英文高信号种子 RSS/官方源
 │   ├── domain_tiers.yaml            # S/A/B/C 域名权威度分级与内容农场黑名单
 │   └── profile.yaml                 # 默认模式、语种及外接集成配置

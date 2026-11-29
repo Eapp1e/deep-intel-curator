@@ -322,11 +322,41 @@ def test_full_anti_laziness_lifecycle(tmp_path: Path) -> None:
     assert good_res["passed"] is True
     assert good_res["cited_independent_families"] >= 10
 
-    # 10. Registry nomination, promotion & OPML round-trip
+    # 10. Registry nomination (must NOT falsely blacklist single-drop or unread-paywall domains)
     temp_reg = tmp_path / "reg.yaml"
     temp_tiers = tmp_path / "tiers.yaml"
     temp_reg.write_text("version: '1.0'\nsources: []\n", encoding="utf-8")
-    temp_tiers.write_text("version: '1.0'\nblacklist: []\n", encoding="utf-8")
+    temp_tiers.write_text("version: '1.0'\ntier_a: ['reuters.com']\nblacklist: []\n", encoding="utf-8")
+
+    # Add a second verified fulltext drop on thin-blog.example.net + one unread paywall drop on reuters.com
+    extra_drops = [
+        {
+            "url": "https://thin-blog.example.net/repost-2",
+            "title": "Second low-signal repost",
+            "perspective": "domain_analysis",
+            "source_role": "secondary",
+            "fulltext_read": True,
+            "fulltext_via_browser_or_local": True,
+            "rule_score": 15,
+            "information_gain": 3,
+            "evidence_rigor": 3,
+            "depth_actionability": 3,
+            "drop_reason": "Low-value repost #2",
+        },
+        {
+            "url": "https://reuters.com/paywalled-article",
+            "title": "Paywalled Reuters Article",
+            "perspective": "counterevidence",
+            "source_role": "secondary",
+            "fulltext_read": False,
+            "rule_score": 25,
+            "information_gain": 2,
+            "evidence_rigor": 2,
+            "depth_actionability": 2,
+            "drop_reason": "Paywalled",
+        },
+    ]
+    assert _run_cli("ledger.py", "add-evidence", "--run-dir", str(run_dir), "--json", json.dumps(extra_drops)).returncode == 0
 
     r_nom = _run_cli(
         "registry_cli.py", "--registry", str(temp_reg), "--domain-tiers", str(temp_tiers),
@@ -336,6 +366,19 @@ def test_full_anti_laziness_lifecycle(tmp_path: Path) -> None:
     nom_data = json.loads(r_nom.stdout)
     assert len(nom_data["promote_candidates"]) >= 1
     assert any(b["domain"] == "thin-blog.example.net" for b in nom_data["blacklist_candidates"])
+    assert not any(b["domain"] == "reuters.com" for b in nom_data["blacklist_candidates"])
+
+    # Breadth-first query plan generator covering Linux.do, V2EX, Zhihu, Xiaohongshu, GitHub
+    bp_out = tmp_path / "breadth_plan.json"
+    r_bp = _run_cli(
+        "registry_cli.py", "breadth-plan",
+        "--topic", "AI Agent 框架", "--en-topic", "AI agent framework",
+        "--intent", "projects_tools", "--out", str(bp_out),
+    )
+    assert r_bp.returncode == 0
+    bp_text = bp_out.read_text(encoding="utf-8")
+    for hub in ("site:linux.do", "site:v2ex.com", "site:zhihu.com", "site:xiaohongshu.com", "site:github.com"):
+        assert hub in bp_text
 
     r_prom = _run_cli(
         "registry_cli.py", "--registry", str(temp_reg), "--domain-tiers", str(temp_tiers),
@@ -365,12 +408,96 @@ def test_full_anti_laziness_lifecycle(tmp_path: Path) -> None:
     vis_html = vis_path.read_text(encoding="utf-8")
     assert 'aria-label="Information Screening Funnel"' in vis_html
     assert 'aria-label="5-Perspective Coverage Radar"' in vis_html
+    assert 'aria-label="Source Archetype Breadth"' in vis_html
     assert 'aria-label="Top Evidence Two-Stage Scores"' in vis_html
-    assert 'href="#card-E1"' in vis_html
+    assert 'data-cite="E1"' in vis_html
     assert "Prompt-Injection Flagged" in vis_html
     # Zero external CDN dependencies
     assert "cdn.jsdelivr.net" not in vis_html
     assert "unpkg.com" not in vis_html
+
+
+def test_scorer_root_domain_cap_and_archetype_balance() -> None:
+    """Ensure high-star GitHub repos cannot monopolize Top-K over arXiv papers and communities."""
+    raw = []
+    # 10 distinct high-star GitHub orgs with genuinely distinct titles
+    gh_topics = [
+        "Distributed Inference Engine", "Browser Automation Agent", "Workflow Sandbox Orchestrator",
+        "Quantized Local Runtime", "Markdown Web Crawler", "Persistent Memory Graph",
+        "Asynchronous RL Trainer", "Code Security Analyzer", "Multimodal Audio Pipeline",
+        "Autonomous Database Tuner",
+    ]
+    for i, tname in enumerate(gh_topics, 1):
+        raw.append({
+            "source_id": f"gh{i}",
+            "raw_url": f"https://github.com/org{i}/ai-project-{i}",
+            "domain": "github.com",
+            "title": f"Org{i} {tname} benchmark 99%",
+            "snippet": f"Open source repository implementing {tname} with production telemetry.",
+            "published_at": "2026-11-28",
+            "channels_seen": ["github"],
+            "perspectives_seen": ["primary_official"],
+            "stream_ranks": {"github:primary_official": i},
+            "engagement": {"stars": 80000 - i * 1000},
+            "corroboration_count": 1,
+        })
+    # 4 distinct arXiv papers (no votes!) + 2 Chinese high-discussion hubs (Linux.do & Xiaohongshu)
+    ax_titles = [
+        "Dynamic Stochasticity Control for Latent Reasoning in Transformers",
+        "Mitigating Long-Horizon Multi-Agent Collusion via Verified Evidence RL",
+        "Asynchronous Entity Memory for Minute-Scale Streaming Video Generation",
+        "Synthesizing Optimal Control Policies by Reading World Model Source Code",
+    ]
+    for i, atitle in enumerate(ax_titles, 1):
+        raw.append({
+            "source_id": f"ax{i}",
+            "raw_url": f"https://arxiv.org/abs/2611.9000{i}",
+            "domain": "arxiv.org",
+            "title": atitle,
+            "snippet": f"Empirical paper on {atitle} showing significant gains on frontier evaluations.",
+            "published_at": "2026-11-25",
+            "channels_seen": ["arxiv"],
+            "perspectives_seen": ["primary_official"],
+            "stream_ranks": {"arxiv:primary_official": i},
+            "engagement": {},
+            "corroboration_count": 1,
+        })
+    raw.append({
+        "source_id": "ld1",
+        "raw_url": "https://linux.do/t/topic/998877",
+        "domain": "linux.do",
+        "title": "2026年11月开源AI模型与Agent工具实测对比讨论",
+        "snippet": "大量一线开发者实测分享配置与避坑体验。",
+        "published_at": "2026-11-27",
+        "channels_seen": ["web"],
+        "perspectives_seen": ["community_feedback"],
+        "stream_ranks": {"web:community_feedback": 1},
+        "engagement": {},
+        "corroboration_count": 1,
+    })
+    raw.append({
+        "source_id": "xhs1",
+        "raw_url": "https://www.xiaohongshu.com/explore/6745ab12",
+        "domain": "xiaohongshu.com",
+        "title": "实测5款AI工作流工具的真实踩坑体验与避坑指南",
+        "snippet": "个人真实使用两周后的优缺点对比与成本统计。",
+        "published_at": "2026-11-26",
+        "channels_seen": ["web"],
+        "perspectives_seen": ["counterevidence"],
+        "stream_ranks": {"web:counterevidence": 1},
+        "engagement": {},
+        "corroboration_count": 1,
+    })
+
+    scored, _ = score_and_select(raw, mode="deep-dive", anchor_date="2026-11-29", top_k_override=10)
+    selected = [s for s in scored if s["selected_for_fetch"]]
+    gh_selected = [s for s in selected if s["root_domain"] == "github.com"]
+    ax_selected = [s for s in selected if s["root_domain"] == "arxiv.org"]
+    comm_selected = [s for s in selected if s["source_archetype"] == "high_discussion_community"]
+    # Root cap for top_k=10 is ceil(10 * 0.28) = 3
+    assert len(gh_selected) <= 3
+    assert len(ax_selected) >= 2
+    assert len(comm_selected) == 2
 
 
 def test_visualizer_xss_and_unsafe_url_neutralization(tmp_path: Path) -> None:

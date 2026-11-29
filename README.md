@@ -26,9 +26,9 @@ Asking an AI agent directly to "search and summarize topic X" often leads to two
 
 | Failure Mode | Deterministic Fix in `deep-intel-curator` |
 | :--- | :--- |
-| Shallow single-angle search | **5-Perspective Orthogonal Query Matrix** (`ledger.py plan` exits `2` if any required perspective—including `counterevidence`—is missing) |
+| Shallow single-angle search | **Breadth-First 5-Perspective & 4-Archetype Matrix** (`registry_cli.py breadth-plan` + `resources/source_matrix.yaml` sweep official/academic, GitHub/HF, deep editorial, and high-discussion communities like `Linux.do`, `V2EX`, `Zhihu`, `Xiaohongshu`, `HN`, `Reddit` before drilling deep) |
 | Snippet-only skimming | **Tiered Full-Text Extraction** (`fetcher.py` saves clean Markdown on disk and tracks `fulltext_read` ratio inside the coverage gate) |
-| SEO farms & duplicate clutter | **Rule Filtering + CJK/EN Near-Duplicate Clustering + RRF Fusion** (`scorer.py` collapses clones, blocks content farms, and reserves diversity slots per perspective) |
+| SEO farms & single-platform dominance | **5-Factor Source Scoring + CJK/EN Dedup + RRF + Root-Domain Cap** (`scorer.py` evaluates authority, comprehensiveness, discussion volume, info volume, and signal-to-noise; caps any single root platform at ≤ 28% of Top-K; and reserves slots across all 5 perspectives & 4 archetypes) |
 | Uncalibrated LLM scoring | **Two-Stage Explainable 100-Point Scoring** (0–50 deterministic Python rule score + 0–50 fulltext LLM semantic rubric) |
 | Premature wrap-up & hallucinated links | **Dual Hard Verification Gates** (`gate_check.py`: `--stage coverage` forces Delta search on gaps; `--stage report` blocks hallucinated `[E#]` IDs, truncation placeholders, and undisclosed prompt injections) |
 | Ephemeral one-off research | **Self-Evolving Source Flywheel** (`registry_cli.py` nominates newly discovered S/A-tier domains for promotion into `sources_registry.yaml` with OPML 2.0 export) |
@@ -190,6 +190,7 @@ deep-intel-curator/
 │   ├── scoring-rubric.md
 │   └── report-templates.md
 ├── resources/                       # Editable domain & personal preference configs
+│   ├── source_matrix.yaml           # 5-factor platform intelligence matrix & intent breadth bundles
 │   ├── sources_registry.yaml        # 29 bilingual seed high-signal RSS/official sources
 │   ├── domain_tiers.yaml            # S/A/B/C authority tiers & content-farm blacklist
 │   └── profile.yaml                 # Default mode, languages, and integration hooks

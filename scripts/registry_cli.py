@@ -74,6 +74,10 @@ def cmd_nominate(args: argparse.Namespace) -> int:
         for s in reg["sources"]
     }
     existing_blacklist = {str(d).lower() for d in (tiers.get("blacklist") or [])}
+    protected_tiers = {
+        str(d).lower()
+        for d in ((tiers.get("tier_s") or []) + (tiers.get("tier_a") or []))
+    }
 
     by_domain: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for c in cards:
@@ -89,6 +93,7 @@ def cmd_nominate(args: argparse.Namespace) -> int:
         avg_score = round(sum(scores) / len(scores), 2)
         has_s = any(c.get("grade") == "S" for c in dcards)
         all_dropped = all(c.get("grade") == "DROP" for c in dcards)
+        verified_fulltext_drops = sum(1 for c in dcards if c.get("grade") == "DROP" and c.get("fulltext_read"))
 
         if dom not in existing_domains and (has_s or (len(dcards) >= 2 and avg_score >= 78.0)):
             best = max(dcards, key=lambda x: float(x.get("total_score", 0)))
@@ -101,11 +106,18 @@ def cmd_nominate(args: argparse.Namespace) -> int:
                 "appearances": len(dcards),
                 "source_role": best.get("source_role", "secondary"),
             })
-        elif dom not in existing_blacklist and all_dropped and avg_score < 45.0:
+        elif (
+            dom not in existing_blacklist
+            and dom not in protected_tiers
+            and all_dropped
+            and verified_fulltext_drops >= 2
+            and avg_score < 45.0
+        ):
             blacklist_candidates.append({
                 "domain": dom,
                 "avg_score": avg_score,
                 "appearances": len(dcards),
+                "verified_fulltext_drops": verified_fulltext_drops,
                 "reasons": list({c.get("drop_reason", "") for c in dcards if c.get("drop_reason")}),
             })
 
@@ -253,11 +265,114 @@ def cmd_import_opml(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_breadth_plan(args: argparse.Namespace) -> int:
+    """Generate a Breadth-First 5-perspective bilingual query matrix from source_matrix.yaml."""
+    matrix = load_yaml(RESOURCES_DIR / "source_matrix.yaml", {}) or {}
+    bundles = matrix.get("intent_bundles") or {}
+    intent = args.intent if args.intent in bundles else "general"
+    bundle = bundles.get(intent, {})
+
+    topic_zh = args.topic.strip()
+    topic_en = (args.en_topic or args.topic).strip()
+    ch_a = ",".join(bundle.get("channel_a") or ["hackernews", "arxiv", "hf_papers", "github", "v2ex", "juejin", "rss"])
+    sites = bundle.get("channel_b_sites") or {}
+
+    queries = [
+        {
+            "perspective": "primary_official",
+            "lang": "en",
+            "channel": ch_a,
+            "query": f"{topic_en} official documentation paper github open source",
+            "rationale": "Sweep primary official repos, papers, and lab releases first.",
+        },
+        {
+            "perspective": "primary_official",
+            "lang": "zh",
+            "channel": "web,github",
+            "query": f"{topic_zh} 官方文档 论文 开源项目 发布",
+            "rationale": "Capture Chinese primary releases and open-source ecosystems.",
+        },
+        {
+            "perspective": "domain_analysis",
+            "lang": "en",
+            "channel": "rss,web",
+            "query": f"{topic_en} deep dive architecture analysis trade-offs",
+            "rationale": "Sweep authoritative engineering blogs and curated newsletters.",
+        },
+        {
+            "perspective": "domain_analysis",
+            "lang": "zh",
+            "channel": "web,rss",
+            "query": f"(site:zhihu.com OR site:infoq.cn OR site:mp.weixin.qq.com) {topic_zh} 深度分析 架构 对比",
+            "rationale": "Sweep Chinese long-form analytical discussions and technical media.",
+        },
+        {
+            "perspective": "community_feedback",
+            "lang": "en",
+            "channel": "hackernews,web",
+            "query": f"({' OR '.join(sites.get('en') or ['site:news.ycombinator.com', 'site:reddit.com'])}) {topic_en}",
+            "rationale": "Sweep high-discussion global practitioner communities.",
+        },
+        {
+            "perspective": "community_feedback",
+            "lang": "zh",
+            "channel": "v2ex,juejin,web",
+            "query": f"(site:linux.do OR site:v2ex.com OR site:zhihu.com OR site:xiaohongshu.com) {topic_zh} 体验 推荐 实测",
+            "rationale": "Sweep high-volume Chinese hubs (Linux.do, V2EX, Zhihu, Xiaohongshu) for real-world experience.",
+        },
+        {
+            "perspective": "data_benchmarks",
+            "lang": "en",
+            "channel": "web,arxiv,github",
+            "query": f"{topic_en} benchmark evaluation latency cost comparison",
+            "rationale": "Collect quantitative comparisons and empirical benchmarks.",
+        },
+        {
+            "perspective": "counterevidence",
+            "lang": "en",
+            "channel": "web,hackernews",
+            "query": f"{topic_en} limitations failures pitfalls criticism problems",
+            "rationale": "Actively search failure cases and critical perspectives to prevent confirmation bias.",
+        },
+        {
+            "perspective": "counterevidence",
+            "lang": "zh",
+            "channel": "web",
+            "query": f"(site:linux.do OR site:v2ex.com OR site:zhihu.com OR site:xiaohongshu.com) {topic_zh} 缺点 避坑 踩坑 争议",
+            "rationale": "Capture candid Chinese community pitfalls and criticisms.",
+        },
+    ]
+
+    payload = {
+        "intent": intent,
+        "recommended_channel_a": bundle.get("channel_a") or [],
+        "recommended_channel_b_sites": sites,
+        "queries": queries,
+    }
+    if args.out:
+        Path(args.out).write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps({"status": "ok", "intent": intent, "query_count": len(queries), "out": str(Path(args.out).resolve())}, ensure_ascii=False))
+    else:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="registry_cli.py", description="Self-evolving source registry & OPML manager")
+    p = argparse.ArgumentParser(prog="registry_cli.py", description="Self-evolving source registry, breadth planner & OPML manager")
     p.add_argument("--registry", default=str(DEFAULT_REGISTRY))
     p.add_argument("--domain-tiers", default=str(DEFAULT_TIERS))
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    pbp = sub.add_parser("breadth-plan", help="Generate a Breadth-First bilingual query matrix (incl. Linux.do, V2EX, Zhihu, Xiaohongshu, GitHub, HN)")
+    pbp.add_argument("--topic", required=True, help="Topic in Chinese or primary language")
+    pbp.add_argument("--en-topic", help="Optional English topic keywords for bilingual sweep")
+    pbp.add_argument(
+        "--intent",
+        default="general",
+        choices=["general", "projects_tools", "research_papers", "industry_news", "product_experience"],
+    )
+    pbp.add_argument("--out", help="Write query matrix JSON directly to file (consumable by ledger.py plan)")
+    pbp.set_defaults(func=cmd_breadth_plan)
 
     pl = sub.add_parser("list", help="List registered sources")
     pl.add_argument("--category")

@@ -19,12 +19,15 @@ from pathlib import Path
 from typing import Any
 
 from _common import (
+    RESOURCES_DIR,
     contains_secret,
     ensure_utf8_stdio,
+    load_yaml,
     read_json,
     read_jsonl,
     write_json,
 )
+from scorer import ARCHETYPES, infer_source_archetype
 
 ensure_utf8_stdio()
 
@@ -85,6 +88,19 @@ def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tup
     ]
     perspectives_covered = {c.get("perspective") for c in valid_cards if c.get("perspective")}
     sa_fulltext_count = sum(1 for c in sa_cards if c.get("fulltext_read"))
+
+    matrix = load_yaml(RESOURCES_DIR / "source_matrix.yaml", {}) or {}
+    platforms = {
+        str(k).strip().lower(): v
+        for k, v in (matrix.get("platforms") or {}).items()
+        if isinstance(v, dict)
+    }
+    archetypes_covered = {
+        infer_source_archetype(c.get("domain", ""), c.get("raw_url", ""), platforms)
+        for c in valid_cards
+        if c.get("domain")
+    }
+    min_archetypes = 3 if manifest["mode"] in {"deep-dive", "ultra"} else 2
 
     primary_ratio = (len(primary_cards) / len(valid_cards)) if valid_cards else 0.0
     sa_ft_ratio = (sa_fulltext_count / len(sa_cards)) if sa_cards else 0.0
@@ -154,6 +170,19 @@ def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tup
         })
         delta_suggestions.append("Run `fetcher.py fetch` and read actual fulltext Markdown for S/A candidates instead of relying on snippets.")
 
+    if len(archetypes_covered) < min_archetypes:
+        missing_arch = sorted(set(ARCHETYPES) - archetypes_covered)
+        failures.append({
+            "check": "source_archetype_breadth",
+            "actual": len(archetypes_covered),
+            "required": min_archetypes,
+            "covered": sorted(archetypes_covered),
+            "missing": missing_arch,
+        })
+        delta_suggestions.append(
+            f"Broaden source archetypes ({missing_arch}): run `registry_cli.py breadth-plan` to sweep official/papers, GitHub/HF, deep editorial, and high-discussion communities (Linux.do, V2EX, HN, Zhihu, Xiaohongshu)."
+        )
+
     delta_done = int(manifest.get("delta_rounds_completed", 0))
     max_delta = int(cfg["max_delta_rounds"])
 
@@ -185,6 +214,7 @@ def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tup
             "counterevidence_count": len(counter_cards),
             "sa_fulltext_ratio": round(sa_ft_ratio, 3),
             "perspectives_covered": sorted(perspectives_covered),
+            "archetypes_covered": sorted(archetypes_covered),
         },
         "failures": failures,
         "delta_suggestions": delta_suggestions,

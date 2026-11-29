@@ -64,30 +64,38 @@ run path returned by Stage 0.
    python "<SKILL_DIR>/scripts/ledger.py" init --topic "<TOPIC>" --mode "<MODE>" --out-dir "<WORK_DIR>/runs"
    ```
 
-### Stage 1 — Orthogonal Query Matrix (Anti-Tunnel-Vision)
-Design bilingual queries (`zh` + `en` unless domain is strictly monolingual)
-covering ALL required perspectives for the active mode:
-- `primary_official` (docs, arXiv papers, GitHub repos, standards, filings)
-- `domain_analysis` (vertical media, newsletters, deep engineering blogs)
-- `community_feedback` (HN, Reddit, V2EX, Juejin, GitHub Issues)
-- `data_benchmarks` (benchmarks, metrics, quantitative comparisons)
-- `counterevidence` (limitations, criticisms, failure cases, pitfalls — **mandatory** in `deep-dive`/`ultra`)
-
-Register the plan (script exits `2` if any required perspective is missing):
+### Stage 1 — Breadth-First Orthogonal Query Matrix (先广度，后深度)
+Generate a **Breadth-First** bilingual matrix from `resources/source_matrix.yaml`
+(evaluating platforms by authority, comprehensiveness, discussion volume, info
+volume, and signal-to-noise across `GitHub`, `Hugging Face`, `arXiv`, `Linux.do`,
+`V2EX`, `Zhihu`, `Xiaohongshu`, `HN`, `Reddit`, and curated RSS):
+```bash
+python "<SKILL_DIR>/scripts/registry_cli.py" breadth-plan \
+  --topic "<ZH_TOPIC>" --en-topic "<EN_TOPIC>" \
+  --intent "<general|projects_tools|research_papers|industry_news|product_experience>" \
+  --out "<RUN_DIR>/plan_input.json"
+```
+Refine `<RUN_DIR>/plan_input.json` if needed, ensuring ALL required perspectives
+are covered (`primary_official`, `domain_analysis`, `community_feedback`,
+`data_benchmarks`, `counterevidence`), then register the plan (exits `2` if any
+required perspective is missing):
 ```bash
 python "<SKILL_DIR>/scripts/ledger.py" plan --run-dir "<RUN_DIR>" --file "<RUN_DIR>/plan_input.json"
 ```
 
-### Stage 2 — Dual-Channel Harvesting (Zero-Key + Open Search)
-- **Channel A (Curated & Vertical APIs)**: Run concurrent harvester across HN,
-  arXiv, GitHub, Reddit, V2EX, Juejin, RSS registry (plus auto-enabled
-  SearXNG/Tavily/Exa/Brave if configured):
+### Stage 2 — Dual-Channel Breadth Harvesting (Zero-Key + Walled-Garden Site Sweep)
+- **Channel A (Curated & Keyless Vertical APIs)**: Run concurrent harvester
+  across HN, arXiv, Hugging Face Daily Papers, GitHub, V2EX, Juejin, RSS
+  registry (plus auto-enabled SearXNG/Tavily/Exa/Brave if configured):
   ```bash
-  python "<SKILL_DIR>/scripts/harvester.py" harvest --query "<QUERY>" --channels default --run-dir "<RUN_DIR>"
+  python "<SKILL_DIR>/scripts/harvester.py" harvest --query "<QUERY>" --intent "<INTENT>" --run-dir "<RUN_DIR>"
   ```
-- **Channel B (Open Bilingual Web Search)**: Execute host `search_web` (and
-  parallel `research` subagents for `deep-dive`/`ultra`) for each planned
-  perspective, saving structured JSON batches and ingesting them:
+- **Channel B (Open Bilingual & Walled-Garden Breadth Sweep)**: Execute host
+  `search_web` (and parallel `research` subagents for `deep-dive`/`ultra`) using
+  the `recommended_channel_b_breadth_queries` (`site:linux.do`, `site:v2ex.com`,
+  `site:zhihu.com`, `site:xiaohongshu.com`, `site:reddit.com`, `site:github.com`,
+  `site:news.ycombinator.com`) across all 4 source archetypes before drilling
+  deep, ingesting JSON batches and recording hops:
   ```bash
   python "<SKILL_DIR>/scripts/ledger.py" ingest --run-dir "<RUN_DIR>" --file "<BATCH.json>" --channel web --perspective "<PERSPECTIVE>"
   python "<SKILL_DIR>/scripts/ledger.py" add-hop --run-dir "<RUN_DIR>" --hop-type seed --perspective "<PERSPECTIVE>" --channel web --query "<QUERY>" --hits-count <N>
