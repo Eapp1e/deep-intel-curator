@@ -1,131 +1,141 @@
 <div align="center">
 
-<img src="./assets/icon.svg" alt="Deep Intel Curator" width="72" height="72" />
+<img src="./assets/icon.svg" alt="Deep Intel Curator" width="76" height="76" />
 
 # Deep Intel Curator
 
-**An Anti-Laziness Agent Skill for Multi-Source Information Discovery, Filtering, Two-Stage Scoring, and Citation-Verified Synthesis**
+**An Anti-Laziness Agent Skill for Multi-Source Discovery, Resilient Extraction, Two-Stage Scoring, Citation-Verified Synthesis & Bilingual Visual Reports**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](./pyproject.toml)
-[![Agent Skill](https://img.shields.io/badge/Standard-Agent%20Skills%20(SKILL.md)-10B981.svg)](./SKILL.md)
+[![Agent Skills](https://img.shields.io/badge/Standard-Agent%20Skills%20(SKILL.md)-10B981.svg)](./SKILL.md)
+[![Zero API Keys](https://img.shields.io/badge/Paid%20API%20Keys-Zero%20Required-F59E0B.svg)](#progressive-enhancement-zero-paid-keys-by-default)
 [![CI](https://github.com/Eapp1e/deep-intel-curator/actions/workflows/ci.yml/badge.svg)](https://github.com/Eapp1e/deep-intel-curator/actions/workflows/ci.yml)
 
 **English** | [简体中文](./README.zh-CN.md)
+
+[Product Showcase](#-product-showcase) · [Why It Works](#-why-deep-intel-curator) · [Quick Start](#-quick-start) · [Modes](#-operating-modes) · [Architecture](#-architecture) · [Security](#-security--untrusted-content-defense)
+
+<br />
+
+<img src="./docs/images/report-en-dark.png" alt="Deep Intel Curator — Editorial Dark Report with Right-Aligned Language Toggle and Collapsible TOC" width="100%" />
+
+<sub><em>Zero-CDN standalone HTML report generated from a real run: adaptive typography, clickable <code>[E#]</code> citation verification, whisper-quiet collapsible TOC, 5 themes &amp; instant <code>EN / 中</code> switching.</em></sub>
 
 </div>
 
 ---
 
-## Why Deep Intel Curator?
+## ✨ Product Showcase
 
-Asking an AI agent directly to "search and summarize topic X" often leads to two structural failure modes:
+Every verified research run can be delivered not only as clean Markdown, but also as a **zero-CDN, single-file offline HTML editorial report** and a **structured AI Handoff package** ready to feed into any downstream LLM or agent.
 
-- **Retrieval Laziness**: Running 1–2 shallow queries, judging pages from 2-line search snippets, skipping primary documentation or counter-evidence, and stopping prematurely.
-- **Context Degradation**: Flooding the model's context window with SEO content farms, syndicated duplicates, and raw HTML—causing hallucinated citations, confirmation bias, and superficial conclusions.
+### 1. Bilingual Editorial Reading (`Report / 正文`) — 5 Themes · Adaptive Screen · Whisper-Quiet TOC
 
-**Deep Intel Curator** fixes this with **deterministic engineering guardrails** instead of wishful prompting:
+<table>
+  <tr>
+    <td width="50%">
+      <img src="./docs/images/report-en-dark.png" alt="English Dark Report" />
+      <p align="center"><sub><b>English · Paper Dark · Right TOC</b> — Clean serif prose focused strictly on research findings, clickable <code>[E#]</code> citations, and right-aligned <code>中 / EN</code> switch.</sub></p>
+    </td>
+    <td width="50%">
+      <img src="./docs/images/report-zh-light.png" alt="Chinese Light Report with Left TOC" />
+      <p align="center"><sub><b>Chinese · Paper Light · Left TOC</b> — One-click bilingual switch (UI, charts, and dual-language body via companion <code>report_en.md</code>/<code>report_zh.md</code>), swappable Left/Right TOC &amp; borderless drag/click dividers.</sub></p>
+    </td>
+  </tr>
+</table>
 
-| Failure Mode | Deterministic Fix in `deep-intel-curator` |
-| :--- | :--- |
-| Shallow single-angle search & domain lock-in | **Universal Dynamic Source Discovery + Optional Domain Packs**: Instead of hardcoding vertical platforms into the core, Stage 1a (`registry_cli.py discover-plan` + `ledger.py register-sources`) automatically discovers authoritative bodies, databases, vertical press, and practitioner communities for **any** field (finance, medicine, law, consumer, humanities, etc.), while hot domains like AI/Tech/Academic/Coding auto-load `resources/domain_packs/tech_ai_coding.yaml` (`GitHub`, `Hugging Face`, `arXiv`, `OpenReview`, `Linux.do`, `V2EX`, `HN`, etc.) |
-| Snippet-only skimming | **Tiered Full-Text Extraction** (`fetcher.py` saves clean Markdown on disk and tracks `fulltext_read` ratio inside the coverage gate) |
-| SEO farms & single-platform dominance | **Intent-Weighted 7-Factor Scoring + CJK/EN Dedup + RRF + Root-Domain Cap** (`scorer.py` evaluates authority, comprehensiveness, discussion volume, info volume, signal-to-noise, timeliness, and verifiability; penalizes clickbait/affiliate spam; caps any single root platform at ≤ 28% of Top-K; and reserves slots across all 5 perspectives & 4 archetypes) |
-| Uncalibrated LLM scoring | **Two-Stage Explainable 100-Point Scoring** (0–50 deterministic Python rule score + 0–50 fulltext LLM semantic rubric) |
-| Premature wrap-up & hallucinated links | **Tri-Stage Hard Verification Gates** (`gate_check.py`: `--stage breadth` enforces pre-fetch breadth; `--stage coverage` forces Delta search on gaps; `--stage report` blocks hallucinated `[E#]` IDs, truncation placeholders, and undisclosed prompt injections) |
-| Ephemeral one-off research | **Self-Evolving Source Flywheel** (`registry_cli.py` nominates newly discovered S/A-tier domains for promotion into `sources_registry.yaml` with OPML 2.0 export) |
-| Plain text walls hard to review, share, or hand off to other AIs | **Optional Minimalist Bilingual Multi-Theme Visual HTML Report & AI Handoff Export** (`visualizer.py` inlines `assets/report.css` & `assets/report.js` into a zero-CDN, viewport-adaptive editorial report with 1-click **ZH/EN switching** [`EN`/`中`, auto-detecting companion `report_en.md`/`report_zh.md` for full dual-language prose/TOC/Insights alongside bilingual UI & SVG charts], 1-click Page Size switcher `标准/宽屏/铺满`, distraction-free Report view `正文 / Report` featuring Left/Right switchable TOC with whisper-quiet vertical & horizontal dividers, report-content Visual Analytics tab `洞察 / Insights`, unified `信源 / Sources` tab with source charts + filterable Evidence Cards & CSV export, `审计 / Audit` tab for relocated counterevidence/blind-spots/drops/hops, single-dot 5-theme picker `paper|swiss|nordic|sepia|mono`, embedded SVG favicon, and 1-click **AI Handoff Export** via `ledger.py export-ai` / topbar button) |
+- **Instant `EN / 中` Switching**: Topbar right-edge toggle persists in `localStorage`, flipping 100% of UI chrome, SVG `<tspan>` chart labels, KPIs, filters, popovers, and—when a companion `report_en.md` / `report_zh.md` exists—the full report prose, TOC, Insights, and Audit tabs.
+- **Built for Every Display**: Viewport-adaptive fluid typography + 1-click **Page Size** switcher (`Standard / Wide / Full`) so 27"+ external monitors read comfortably without zooming.
+- **Minimalist Controls**: Collapsed single-dot **5-Theme Picker** (`paper`, `swiss`, `nordic`, `sepia`, `mono`), Light/Dark/System toggle, custom embedded SVG favicon, and print-to-PDF layout.
+- **Ultra-Clean TOC Dividers**: Swap TOC between Left and Right; drag the hairline center vertical divider to resize or click it to collapse/expand; click/drag the horizontal line under the TOC heading to tuck away the header bar.
+
+### 2. Report-Content Visual Analytics (`Insights / 洞察`) & Unified Source Intelligence (`Sources / 信源`)
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="./docs/images/insights-dashboard.png" alt="Insights Visual Analytics Tab" />
+      <p align="center"><sub><b>Insights (洞察)</b> — Dedicated to <i>report content itself</i>: Key Takeaway cards, auto-extracted Quantitative Metrics (click to jump to prose), Section Depth &amp; Citation Density, Key Concepts, and a Comparison Tables Hub.</sub></p>
+    </td>
+    <td width="50%">
+      <img src="./docs/images/sources-analytics.png" alt="Sources Analytics & Evidence Ledger Tab" />
+      <p align="center"><sub><b>Sources (信源)</b> — All source analytics consolidated with the searchable Evidence Ledger: 5 KPI cards, Rule-vs-Semantic Quadrant, 4-Archetype Donut, 5-Perspective Radar, clickable 5×4 Heatmap, Timeline, Top-12 bars &amp; CSV export.</sub></p>
+    </td>
+  </tr>
+</table>
+
+### 3. Governance Audit (`Audit / 审计`) & 1-Click AI Handoff Export
+
+<img src="./docs/images/audit-ai-handoff.png" alt="Audit Tab and AI Handoff Export Dropdown in Nordic Light Theme" width="100%" />
+
+- **Distraction-Free Separation**: Counterevidence matrices, blind spots, screening funnel, dropped-source logs, retrieval hops, and raw Markdown bibliographies are automatically relocated into **`Audit / 审计`** so the main Report view stays laser-focused on conclusions.
+- **Hand Off Research to Any Other AI**: Click the topbar **AI Handoff** button (or run `ledger.py export-ai --format md|json`) to download or copy an XML-delimited Markdown context (`.md`) or machine-readable `.json` schema with verified claims, `[E#]` URL mappings, and explicit gap notes—ready to paste straight into another AI chat or agent workflow.
 
 ---
 
-## Architecture
+## 🎯 Why Deep Intel Curator?
 
-```mermaid
-flowchart TD
-    S0["Stage 0: Temporal Anchor & Profile"] --> S1["Stage 1a/1b: Dynamic Source Discovery\n& 5-Perspective Breadth Matrix"]
-    S1 --> S2A["Channel A: Zero-Key Multi-Source Harvester\n(OpenAlex / HN / arXiv / GitHub / Reddit / V2EX / Juejin / RSS)"]
-    S1 --> S2B["Channel B: Bilingual Open Web Search\n(Host Web Search / Parallel Subagents)"]
-    S2A --> INGEST["ledger.py ingest: Canonical DOI/arXiv/URL Merge"]
-    S2B --> INGEST
-    INGEST --> S3A["Stage 3a: 7-Factor Intent Rule Score (0–50)\nBlacklist + CJK/EN Dedup + RRF + Root-Domain Cap"]
-    S3A --> GATE0{"Gate 1: Breadth Hard Gate\n(gate_check.py --stage breadth)"}
-    GATE0 -->|"Exit 2: Broaden"| S2B
-    GATE0 -->|"Exit 0: Pass"| FETCH["fetcher.py: Full-Text Markdown (arXiv HTML5 / PDF / HTML)\n+ SSRF Defense & Stealth Prompt-Injection Scan"]
-    FETCH --> S3B["Stage 3b: Archetype-Balanced Batched Grading (0–50)\nledger.py next-batch -> Evidence Cards (E1..En)"]
-    S3B --> GATE1{"Gate 2: Coverage Hard Gate\n(gate_check.py --stage coverage)"}
-    GATE1 -->|"Exit 2: Gaps Found (max 2 rounds)"| DELTA["Targeted Delta Search"]
-    DELTA --> S2B
-    GATE1 -->|"Exit 0: Pass"| S5["Stage 5: Evidence-Grounded Synthesis\n(export-brief + Red-Team Critique in ultra mode)"]
-    S5 --> GATE2{"Gate 3: Report Hard Gate\n(gate_check.py --stage report)"}
-    GATE2 -->|"Exit 1: Fix & Retry (max 3 rounds)"| S5
-    GATE2 -->|"Exit 0: Verified"| S6["Stage 6: Delivery + Optional 5-Theme Visual HTML\n+ Source Nomination (OPML 2.0) & Run Diff"]
+Asking an AI agent directly to *"search and summarize topic X"* routinely triggers two structural failures: **retrieval laziness** (1–2 shallow queries, judging pages from 2-line snippets, skipping primary docs and counter-evidence) and **context degradation** (SEO content farms, syndicated duplicates, and raw HTML flooding the prompt).
+
+**Deep Intel Curator** replaces wishful prompting with **deterministic Python engineering guardrails**:
+
+| Common Failure Mode | Engineering Fix in `deep-intel-curator` |
+| :--- | :--- |
+| **Domain lock-in & shallow angle** | **Universal Dynamic Source Discovery + Domain Packs**: Automatically discovers authoritative institutions, databases, vertical press, and practitioner forums for *any* domain (`finance`, `medicine`, `law`, `design`, etc.), while hot domains auto-load optional packs like `resources/domain_packs/tech_ai_coding.yaml`. |
+| **Snippet-only skimming & brittle scraping** | **Scrapling-Inspired Resilient Full-Text Fetcher (`fetcher.py`)**: Per-domain latency-adaptive `DomainAutoThrottle`, `429/503` `Retry-After` backoff, adaptive structural main-content fingerprinting (`domain_fingerprints.json`), HTML `<table>` & CJK charset preservation, arXiv HTML5 / PDF fast-paths, `--respect-robots`, offline `--cache-html`/`--replay-cache`, and `fetcher.py links` (`sitemap.xml` + canonical LinkExtractor). |
+| **SEO farms & single-platform bias** | **7-Factor Intent-Weighted Scoring + CJK/EN Dedup + RRF + Root-Domain Cap (`scorer.py`)**: Evaluates 7 quality factors, drops `Tier D` content farms, fuses streams via Reciprocal Rank Fusion (`K=60`), caps any root domain at `<= 28%` of Top-K, and reserves slots across all 5 perspectives × 4 archetypes. |
+| **Uncalibrated LLM scoring** | **Two-Stage Explainable 100-Point Scoring**: `RuleScore (0–50, deterministic Python)` + `SemanticScore (0–50, batched fulltext LLM rubric)` → strict `S / A / B / DROP` tiers. |
+| **Premature wrap-up & hallucinated citations** | **Tri-Stage Hard Gates (`gate_check.py`)**: `--stage breadth` enforces pre-fetch breadth; `--stage coverage` triggers targeted Delta searches on gaps; `--stage report` blocks fabricated `[E#]` IDs, truncation placeholders, and undisclosed prompt injections. |
+| **One-off disposable runs** | **Self-Evolving Source Flywheel (`registry_cli.py`)**: Nominates newly discovered S/A domains with auto-detected RSS/Atom feeds, runs `health-check`, diffs recurring runs (`ledger.py diff`), and exports OPML 2.0. |
+
+---
+
+## ⚡ Quick Start
+
+Follows the open **[Agent Skills (`SKILL.md`)](https://agentskills.io)** specification—works seamlessly with **Antigravity**, **Claude Code**, **Cursor**, **Codex**, and any `SKILL.md`-compatible agent.
+
+### 1. Install the Skill
+
+**Option A — One-command install via Skills CLI (Recommended):**
+
+```bash
+npx skills add Eapp1e/deep-intel-curator
+pip install pyyaml requests beautifulsoup4
 ```
 
----
-
-## Operating Modes
-
-| Mode | Best For | Min Independent Domains | Key Output |
-| :--- | :--- | :---: | :--- |
-| **`deep-dive`** *(default)* | Thorough technical, product, or industry research requiring breadth, primary sources, and counter-evidence | ≥ 12 (≥ 30% primary, ≥ 2 counter) | Citation-verified synthesis report + transparent source scoring table + gap disclosure |
-| **`ultra`** | High-stakes due diligence or architectural decisions | ≥ 20 + parallel subagents + red-team pass | Full evidence audit trail + adversarially reviewed decision report |
-| **`radar`** | Recent 7–30 day news, releases, and community trends (14-day recency half-life) | ≥ 8 | High-signal ranked digest with cross-source corroboration |
-| **`source-hunt`** | Discovering and live-testing the best blogs, feeds, repos, and channels for a domain | ≥ 15 live-verified sources | S/A/B tiered source map + OPML 2.0 export |
-
----
-
-## Two-Stage Explainable Scoring (0–100)
-
-$$\text{TotalScore}(0\text{–}100) = \text{RuleScore}_{\text{Python}}(0\text{–}50) + \text{SemanticScore}_{\text{LLM}}(0\text{–}50)$$
-
-- **Stage 3a — Deterministic Rule Score (`scripts/scorer.py`, 0–50)**:
-  - **7-Factor Intent-Weighted Source Quality (0–20)**: Combines universal core weights (`resources/source_matrix.yaml`), dynamically discovered domain authorities (`discovered_sources.json`), optional hot-domain accelerator packs (`resources/domain_packs/tech_ai_coding.yaml`), and `domain_tiers.yaml` across authority, comprehensiveness, discussion volume, info volume, signal-to-noise, timeliness, and verifiability; `Tier D` content farms auto-dropped.
-  - **Dynamic Half-Life Recency (0–10)**: $10 \times 2^{-\Delta t / H}$ (`radar`: $H=14\text{d}$; `deep-dive`/`ultra`: $H=180\text{d}$).
-  - **RRF Fusion & Normalized Engagement (0–15)**: Reciprocal Rank Fusion ($K=60$) across streams + per-platform $\log(1+x)$ normalized engagement (with fair neutral parity for no-vote academic/official sources).
-  - **Signal Density (0–5)**: Rewards concrete numbers/benchmarks/primary artifacts and penalizes clickbait and affiliate/promo spam.
-- **Stage 3b — Fulltext LLM Semantic Score (`references/scoring-rubric.md`, 0–50)**:
-  - **Information Gain (0–20)** + **Evidence Rigor (0–15)** + **Depth & Actionability (0–15)**.
-- **Grades**: **S** (85–100, core pillar) · **A** (70–84, strong support) · **B** (55–69, background context) · **DROP** (< 55, logged in drop summary).
-
----
-
-## Installation
-
-`deep-intel-curator` follows the open **Agent Skills (`SKILL.md`)** specification and works with **Antigravity**, **Claude Code**, **Cursor**, **Codex**, and any `SKILL.md`-compatible agent harness.
-
-### 1. Clone & Install Core Dependencies
+**Option B — Clone & install locally (with optional full extraction extras):**
 
 ```bash
 git clone https://github.com/Eapp1e/deep-intel-curator.git
 cd deep-intel-curator
-pip install -e .
+pip install -e .            # Core (zero paid keys)
+# pip install -e ".[full]"  # Optional: trafilatura, feedparser, httpx, yt-dlp
+# pip install -e ".[scrapling]"  # Optional: Scrapling HTTP fetcher
 ```
 
-Optional full extraction & feed extras (`trafilatura`, `feedparser`, `httpx`, `yt-dlp`):
-
-```bash
-pip install -e ".[full]"
-```
-
-### 2. Register the Skill in Your Agent
+<details>
+<summary><b>Manual skill registration paths (Antigravity / Claude Code / Cursor / Codex)</b></summary>
 
 - **Antigravity (Global)**: Symlink or copy this repository into `~/.gemini/config/skills/deep-intel-curator`
 - **Antigravity / Codex / Cursor (Workspace)**: Place inside `.agents/skills/deep-intel-curator`
 - **Claude Code**: Place inside `~/.claude/skills/deep-intel-curator` or `.claude/skills/deep-intel-curator`
 
----
+</details>
 
-## Quick Start
+### 2. Trigger Naturally in Conversation
 
-### In Conversation (Agent Mode)
+Once installed, just ask your agent:
 
-Once installed, simply ask your AI agent naturally:
-
-- *"Use `deep-intel-curator` in `deep-dive` mode to research local-first AI knowledge base architectures in 2026."*
+- *"Use `deep-intel-curator` in `deep-dive` mode to research local-first AI knowledge base architectures in 2026 and generate a bilingual visual HTML report."*
 - *"Run `deep-intel-curator` in `radar` mode for high-signal developments in embodied AI over the past 14 days."*
-- *"Use `deep-intel-curator` in `source-hunt` mode to find and vet the best primary sources for distributed systems, and export an OPML file."*
+- *"Use `deep-intel-curator` in `ultra` mode to evaluate vector database architectures for production RAG, including adversarial counter-evidence."*
+- *"Use `deep-intel-curator` in `source-hunt` mode to find and live-test the best primary sources for distributed systems, and export an OPML file."*
 
-### Direct CLI Pipeline Usage
+### 3. Direct Standalone CLI Pipeline
+
+<details>
+<summary><b>Expand full 9-step standalone CLI reference</b></summary>
 
 ```bash
 # 1. Initialize run with temporal anchor
@@ -141,7 +151,7 @@ python scripts/harvester.py harvest --query "AI agent memory" --zh-query "AI 智
 python scripts/scorer.py score --run-dir runs/<run_id>
 python scripts/gate_check.py --stage breadth --run-dir runs/<run_id>
 
-# 5. Extract clean fulltext Markdown (incl. arXiv HTML5 fast-path, PDF/RSS/date discovery & SSRF/injection defense)
+# 5. Extract clean fulltext Markdown (arXiv HTML5, AutoThrottle, adaptive BS4, SSRF & injection defense)
 python scripts/fetcher.py fetch --run-dir runs/<run_id>
 
 # 6. Fetch archetype-balanced grading batches, log Stage 3b evidence cards & run Gate 2 (Coverage Gate)
@@ -155,88 +165,126 @@ python scripts/ledger.py export-brief --run-dir runs/<run_id> --out runs/<run_id
 python scripts/ledger.py verify-integrity --run-dir runs/<run_id>
 python scripts/gate_check.py --stage report --run-dir runs/<run_id> --report runs/<run_id>/report.md
 
-# 8. (Optional) Generate minimalist bilingual 5-theme visual HTML report & structured AI Handoff package (.md / .json)
-#    (Place report_en.md or report_zh.md alongside report.md, or pass --report-en / --lang auto|zh|en)
+# 8. Render bilingual 5-theme visual HTML report (auto-detects companion report_en.md / report_zh.md) & AI Handoff
 python scripts/visualizer.py render --run-dir runs/<run_id> --style paper --theme system --lang auto
 python scripts/ledger.py export-ai --run-dir runs/<run_id> --format md --out runs/<run_id>/ai_handoff.md
 
-# 9. Nominate new domains (with auto-detected RSS feeds), health-check feeds, list/diff runs & export OPML 2.0
+# 9. Source flywheel: profile, nominate new domains, feed health-check, list/diff runs & OPML 2.0 export
 python scripts/registry_cli.py profile
 python scripts/registry_cli.py nominate --run-dir runs/<run_id>
 python scripts/registry_cli.py health-check
-python scripts/ledger.py list-runs --runs-root runs
+python scripts/ledger.py list-runs --out-dir runs
 python scripts/ledger.py diff --old runs/<prev_run_id> --new runs/<run_id> --format md
 python scripts/registry_cli.py export-opml --out curated_sources.opml
 ```
 
+</details>
+
 ---
 
-## Progressive Enhancement (Zero Paid Keys by Default)
+## 🧭 Operating Modes
+
+| Mode | Best For | Min Independent Families | Key Output |
+| :--- | :--- | :---: | :--- |
+| **`deep-dive`** *(default)* | Thorough technical, product, or industry research requiring breadth, primary sources & counter-evidence | ≥ 12 *(≥ 30% primary, ≥ 2 counter)* | Citation-verified report + source transparency + gap disclosure |
+| **`ultra`** | High-stakes due diligence or architectural decisions | ≥ 20 + parallel subagents + red-team pass | Full evidence audit trail + adversarially reviewed report + visual HTML |
+| **`radar`** | Recent 7–30 day news, releases & community trends *(14-day half-life)* | ≥ 8 | High-signal ranked digest with cross-source corroboration |
+| **`source-hunt`** | Discovering and live-testing the best blogs, feeds, repos & channels for a domain | ≥ 15 live-verified sources | S/A/B tiered source map + OPML 2.0 subscription file |
+
+---
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart TD
+    S0["Stage 0: Temporal Anchor & Profile"] --> S1["Stage 1a/1b: Dynamic Source Discovery\n& 5-Perspective Breadth Matrix"]
+    S1 --> S2A["Channel A: Zero-Key Multi-Source Harvester\n(OpenAlex / HN / arXiv / GitHub / Reddit / V2EX / Juejin / RSS)"]
+    S1 --> S2B["Channel B: Bilingual Open Web Search\n(Host Web Search / Parallel Subagents)"]
+    S2A --> INGEST["ledger.py ingest: Canonical DOI/arXiv/URL Merge"]
+    S2B --> INGEST
+    INGEST --> S3A["Stage 3a: 7-Factor Intent Rule Score (0–50)\nBlacklist + CJK/EN Dedup + RRF + Root-Domain Cap"]
+    S3A --> GATE0{"Gate 1: Breadth Hard Gate\n(gate_check.py --stage breadth)"}
+    GATE0 -->|"Exit 2: Broaden"| S2B
+    GATE0 -->|"Exit 0: Pass"| FETCH["fetcher.py: Full-Text Markdown + AutoThrottle\n+ Adaptive Parsing + SSRF & Injection Defense"]
+    FETCH --> S3B["Stage 3b: Archetype-Balanced Batched Grading (0–50)\nledger.py next-batch -> Evidence Cards (E1..En)"]
+    S3B --> GATE1{"Gate 2: Coverage Hard Gate\n(gate_check.py --stage coverage)"}
+    GATE1 -->|"Exit 2: Gaps Found (max 2 rounds)"| DELTA["Targeted Delta Search"]
+    DELTA --> S2B
+    GATE1 -->|"Exit 0: Pass"| S5["Stage 5: Evidence-Grounded Synthesis\n(export-brief + Red-Team Critique in ultra mode)"]
+    S5 --> GATE2{"Gate 3: Report Hard Gate\n(gate_check.py --stage report)"}
+    GATE2 -->|"Exit 1: Fix & Retry (max 3 rounds)"| S5
+    GATE2 -->|"Exit 0: Verified"| S6["Stage 6: Delivery + Bilingual Visual HTML\n+ AI Handoff (.md/.json) + Source Flywheel (OPML 2.0)"]
+```
+
+### Two-Stage Explainable Scoring (0–100)
+
+$$\text{TotalScore}(0\text{–}100) = \text{RuleScore}_{\text{Python}}(0\text{–}50) + \text{SemanticScore}_{\text{LLM}}(0\text{–}50)$$
+
+- **Stage 3a — Deterministic Rule Score (`scripts/scorer.py`, 0–50)**: 7-factor intent-weighted source quality (`0–20`) + dynamic half-life recency (`0–10`, $H=14\text{d}$ for `radar`, $180\text{d}$ for `deep-dive`/`ultra`) + RRF fusion (`K=60`) & per-platform $\log(1+x)$ normalized engagement (`0–15`) + signal density (`0–5`).
+- **Stage 3b — Fulltext LLM Semantic Score (`references/scoring-rubric.md`, 0–50)**: Information Gain (`0–20`) + Evidence Rigor (`0–15`, capped `<= 8.0` if fulltext unread) + Depth & Actionability (`0–15`).
+- **Grades**: **S** (`85–100`) · **A** (`70–84`) · **B** (`55–69`) · **DROP** (`< 55`).
+
+---
+
+## 🔌 Progressive Enhancement (Zero Paid Keys by Default)
 
 | Tier | Configuration | Capabilities |
 | :--- | :--- | :--- |
-| **L0 — Zero Config** *(default)* | No API keys needed | Host agent web search + keyless **OpenAlex** (250M+ all-domain scholarly works) / HN / arXiv / GitHub / Reddit / V2EX / Juejin / Dev.to / built-in RSS & Atom (`rsshub://` supported via `profile.yaml`) + arXiv HTML5 / `BeautifulSoup` / `trafilatura` / Jina Reader fallback |
-| **L1 — Optional Env Adapters** | Set any of `SEARXNG_URL`, `TAVILY_API_KEY`, `EXA_API_KEY`, `BRAVE_API_KEY`, `GITHUB_TOKEN`; optional `scrapling` (`--use-scrapling`) / `crawl4ai` (`--use-crawl4ai`) | Automatically enabled by `harvester.py --channels default` for higher recall; `fetcher.py` adds AutoThrottle, adaptive structural parsing, `robots.txt` compliance (`--respect-robots`), offline `--cache-html` / `--replay-cache`, and `fetcher.py links` (`sitemap.xml` & canonical LinkExtractor) |
+| **L0 — Zero Config** *(default)* | No API keys needed | Host web search + keyless **OpenAlex** (250M+ scholarly works) / HN / arXiv / GitHub / Reddit / V2EX / Juejin / Dev.to / built-in RSS & Atom (`rsshub://` supported via `profile.yaml`) + arXiv HTML5 / adaptive `BeautifulSoup` / `trafilatura` / Jina Reader fallback |
+| **L1 — Optional Env Adapters** | Set any of `SEARXNG_URL`, `TAVILY_API_KEY`, `EXA_API_KEY`, `BRAVE_API_KEY`, `GITHUB_TOKEN`; optional `scrapling` (`--use-scrapling`) / `crawl4ai` (`--use-crawl4ai`) | Auto-detected by `harvester.py --channels default` for higher recall; `fetcher.py` supports `--respect-robots`, `--cache-html`/`--replay-cache`, and `fetcher.py links` (`sitemap.xml` & canonical LinkExtractor) |
 | **L2 — Ecosystem Integrations** | Standard RSS/OPML & host-level MCP servers | Import/export OPML 2.0 with **Folo** / **RSSHub**; optionally pair with external MCP servers (e.g. **Firecrawl**, **TrendRadar**) |
 
 ---
 
-## Repository Structure
+## 📂 Clean Repository Structure
+
+Designed strictly around the **[Agent Skills (`agentskills.io`)](https://agentskills.io)** progressive-disclosure standard—lightweight `SKILL.md` entry point (< 230 lines), deterministic scripts, on-demand mode playbooks, compact YAML configs, and separated static web assets:
 
 ```text
 deep-intel-curator/
-├── SKILL.md                         # Primary agent skill entry point (progressive disclosure)
-├── README.md / README.zh-CN.md      # Bilingual documentation
-├── assets/
-│   ├── icon.svg                     # Geometric brand icon (used in README & HTML report favicon)
-│   ├── report.css                   # Standalone report stylesheet (inlined into zero-CDN HTML at render time)
-│   └── report.js                    # Standalone report controller (ZH/EN i18n, TOC dividers, themes, exports)
-├── pyproject.toml                   # Package metadata & optional extras
-├── scripts/
-│   ├── _common.py                   # Canonical URL/DOI/arXiv hashing, CJK similarity, security & CLI helpers
-│   ├── ledger.py                    # Deterministic run state machine & evidence ledger CLI
-│   ├── harvester.py                 # Concurrent zero-key + L1 multi-source harvester
-│   ├── fetcher.py                   # Tiered fulltext Markdown extractor + prompt-injection isolation
-│   ├── scorer.py                    # 7-factor intent scoring, blacklist, CJK/EN dedup, RRF & root-domain cap
-│   ├── gate_check.py                # Tri-stage hard verification gates (breadth -> coverage -> report)
-│   ├── visualizer.py                # Minimalist bilingual 5-theme editorial HTML report generator (zero-CDN SVG)
-│   └── registry_cli.py              # 7-factor matrix auditor, breadth planner, registry & OPML 2.0 CLI
-├── references/                      # On-demand playbooks loaded per mode
-│   ├── workflow-deep-dive.md
-│   ├── workflow-radar.md
-│   ├── workflow-source-hunt.md
-│   ├── scoring-rubric.md
-│   └── report-templates.md
-├── resources/                       # Universal core configs + optional hot-domain accelerator packs
-│   ├── source_matrix.yaml           # Universal 7-factor weights, 4 universal archetypes & cross-domain hubs
-│   ├── domain_packs/
-│   │   └── tech_ai_coding.yaml      # Optional hot-domain pack for AI / Tech / Academic / Programming
-│   ├── sources_registry.yaml        # Curated bilingual seed RSS/official sources
-│   ├── domain_tiers.yaml            # S/A/B/C authority tiers & content-farm blacklist
-│   └── profile.yaml                 # Default mode, languages, and integration hooks
+├── SKILL.md                         # Primary Agent Skill entry point (progressive disclosure)
+├── README.md / README.zh-CN.md      # Bilingual showcase documentation
+├── assets/                          # Runtime assets (inlined at render time for zero-CDN HTML)
+│   ├── icon.svg                     # Brand vector icon & HTML favicon
+│   ├── report.css                   # 5-theme WCAG AA editorial stylesheet
+│   └── report.js                    # Bilingual i18n, TOC dividers, theme & export controller
+├── scripts/                         # Deterministic zero-key Python pipeline
+│   ├── _common.py                   # Canonical URL/DOI/arXiv hashing, CJK similarity, security & CLI utils
+│   ├── ledger.py                    # Atomic run state machine, evidence ledger & AI handoff CLI
+│   ├── harvester.py                 # Concurrent bilingual L0 + L1 multi-source harvester
+│   ├── fetcher.py                   # Resilient fulltext extractor (AutoThrottle, adaptive BS4, SSRF defense)
+│   ├── scorer.py                    # 7-factor intent scoring, CJK/EN dedup, RRF & root-domain cap
+│   ├── gate_check.py                # Tri-stage hard gates (breadth -> coverage -> report)
+│   ├── visualizer.py                # Bilingual 5-theme single-file HTML report generator
+│   └── registry_cli.py              # Source discovery, 7-factor matrix, feed health-check & OPML 2.0
+├── references/                      # On-demand mode playbooks, scoring rubric & report templates
+├── resources/                       # Compact universal configs + extensible domain_packs/
 ├── examples/                        # Sample JSON contracts (plan, discovered sources, evidence cards)
+├── docs/images/                     # README showcase screenshots
 └── tests/
-    └── test_pipeline.py             # 30-test unit, security & full anti-laziness lifecycle suite
+    └── test_pipeline.py             # 31-test unit, security, Skill-contract & end-to-end suite
 ```
 
 ---
 
-## Testing
+## 🛡️ Security & Untrusted Content Defense
+
+Outbound fetching enforces SSRF/scheme validation (blocking loopback, RFC 1918 private ranges, cloud metadata endpoints, and literal `198.18.0.0/15` targets across redirects). All externally fetched pages undergo zero-width/bidi normalization and bilingual prompt-injection scanning, are isolated inside `<untrusted_source_data>` boundaries with embedded closing-tag neutralization, and require explicit disclosure in the final report whenever an injection-flagged source is cited. Visual HTML reports sanitize untrusted payloads and unsafe URI schemes with verified WCAG AA contrast across all 10 palettes. See [SECURITY.md](./SECURITY.md) for details.
+
+---
+
+## 🧪 Testing & Contributing
 
 ```bash
 pip install -e ".[dev]"
 pytest -v
 ```
 
----
-
-## Security & Untrusted Content Defense
-
-Outbound fetching enforces SSRF/scheme validation (blocking loopback, RFC 1918 private ranges, cloud metadata endpoints, and literal `198.18.0.0/15` targets across redirects). All externally fetched pages undergo zero-width/bidi normalization and bilingual prompt-injection scanning, are isolated inside `<untrusted_source_data>` boundaries with embedded closing-tag neutralization, and require explicit disclosure in the final report whenever an injection-flagged source is cited. Visual HTML reports sanitize untrusted payloads and unsafe URI schemes. See [SECURITY.md](./SECURITY.md) for details.
+Contributions—especially new domain accelerator packs under `resources/domain_packs/` and keyless vertical collectors—are welcome! See [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ---
 
-## License & Acknowledgments
+## 📄 License & Acknowledgments
 
 Released under the [MIT License](./LICENSE).
 

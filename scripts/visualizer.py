@@ -953,7 +953,6 @@ def render_visual_report(
     <button class="tab-btn" data-tab="audit" onclick="switchTab('audit',this)">{_bi("审计", "Audit")}</button>
   </div>
   <div class="controls">
-    <button id="lang-toggle-btn" class="icon-solo lang-btn mono" type="button" onclick="toggleLang()" title="Switch to English (切换英文)" aria-label="Switch language">{"中" if init_lang == "en" else "EN"}</button>
     <div class="pop-wrap">
       <button id="theme-picker-btn" class="theme-trigger" type="button" data-title-zh="切换配色主题" data-title-en="Switch color theme" aria-label="Switch color theme" aria-expanded="false" onclick="dicToggleMenu('theme-menu',this,event)"><span id="theme-dot-cur" class="theme-dot-cur sw-{_esc(style_val)}"></span></button>
       <div id="theme-menu" class="menu-popover theme-menu" role="menu" aria-label="Theme style">
@@ -979,6 +978,7 @@ def render_visual_report(
       </div>
     </div>
     <button class="icon-solo" data-title-zh="打印 / PDF" data-title-en="Print / PDF" aria-label="Print or PDF" onclick="window.print()"><svg class="icon-svg" viewBox="0 0 24 24"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button>
+    <button id="lang-toggle-btn" class="icon-solo lang-btn mono" type="button" onclick="toggleLang()" title="Switch to English (切换英文)" aria-label="Switch language">{"中" if init_lang == "en" else "EN"}</button>
   </div>
 </div></nav>
 

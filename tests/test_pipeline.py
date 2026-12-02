@@ -1434,3 +1434,25 @@ def test_scrapling_link_extractor_and_sitemap_parser() -> None:
     assert sm[0]["lastmod"] == "2026-11-28"
 
 
+def test_skill_contract_assets_and_right_aligned_lang_toggle() -> None:
+    """Verify Agent Skills SKILL.md contract, runtime assets, and right-aligned language button."""
+    import re
+    import yaml
+
+    root = SCRIPTS_DIR.parent
+    sk = (root / "SKILL.md").read_text(encoding="utf-8")
+    m = re.match(r"^---\r?\n(.*?)\r?\n---", sk, re.S)
+    assert m, "SKILL.md missing YAML frontmatter"
+    meta = yaml.safe_load(m.group(1))
+    assert meta.get("name") == "deep-intel-curator"
+    assert len(str(meta.get("description", ""))) >= 40
+    assert meta.get("license") == "MIT"
+    assert meta.get("compatibility")
+    assert len(sk.splitlines()) < 500
+    for ref in re.findall(r"\(\./(references/[^)]+)\)", sk):
+        assert (root / ref).exists(), f"Broken SKILL.md reference: {ref}"
+    for asset in ("assets/icon.svg", "assets/report.css", "assets/report.js"):
+        assert (root / asset).stat().st_size > 0
+
+    vis = (SCRIPTS_DIR / "visualizer.py").read_text(encoding="utf-8")
+    assert vis.index('onclick="window.print()"') < vis.index('id="lang-toggle-btn"')

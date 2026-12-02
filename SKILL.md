@@ -8,6 +8,9 @@ description: >-
   (信息源搜罗、资讯筛选打分、深度专题调研、热点雷达、找优质信源/OPML) where shallow
   single-pass web searches would miss breadth, primary sources, or counter-evidence.
 license: MIT
+compatibility: >-
+  Requires Python 3.10+ with PyYAML, requests, and beautifulsoup4. Runs with
+  zero mandatory paid API keys; optional L1 search/fetcher adapters activate via env vars.
 metadata:
   version: "0.1.0"
   repository: "https://github.com/Eapp1e/deep-intel-curator"
@@ -181,7 +184,7 @@ python "<SKILL_DIR>/scripts/gate_check.py" --stage coverage --run-dir "<RUN_DIR>
    file (or by default in `ultra` mode), render the standalone zero-CDN editorial report
    and/or export the AI-optimized handoff package:
    ```bash
-   python "<SKILL_DIR>/scripts/visualizer.py" render --run-dir "<RUN_DIR>" --style paper --theme system
+   python "<SKILL_DIR>/scripts/visualizer.py" render --run-dir "<RUN_DIR>" --style paper --theme system --lang auto
    python "<SKILL_DIR>/scripts/ledger.py" export-ai --run-dir "<RUN_DIR>" --format md --out "<RUN_DIR>/ai_handoff.md"
    ```
    Output: `<RUN_DIR>/report_visual.html` (viewport-adaptive layout with Page Size

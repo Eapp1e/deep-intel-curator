@@ -1,0 +1,22 @@
+name: Feature / Domain Pack Request
+description: Propose a new feature, keyless collector, or reusable domain accelerator pack
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Proposal Type
+      options:
+        - New Domain Accelerator Pack (resources/domain_packs/)
+        - New Keyless Harvester Collector
+        - Visual HTML Report / AI Handoff Enhancement
+        - Scoring / Gate / Fetcher Improvement
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Motivation & Details
+      description: Explain the use case, target sources/domains, and expected behavior.
+    validations:
+      required: true

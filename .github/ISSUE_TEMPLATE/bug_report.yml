@@ -1,0 +1,24 @@
+name: Bug Report
+description: Report a bug in any script, gate, fetcher, or HTML visual report
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Briefly describe the bug and which stage/script was involved.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Command / Steps
+      description: Share the exact CLI command or prompt that reproduces the issue (redact any API keys).
+      render: bash
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "e.g., Windows 11 / macOS 15, Python 3.11, Antigravity / Claude Code"
