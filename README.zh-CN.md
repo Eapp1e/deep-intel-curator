@@ -34,7 +34,7 @@
 | 大模型拍脑袋打分漂移 | **两段式可解释 100 分体系**：Python 确定性规则初筛（0–50 分）+ LLM 原文分批精读深度评估（0–50 分） |
 | 提前收尾、编造链接、截断敷衍 | **三阶段硬门禁脚本**：`gate_check.py` 依次执行 `--stage breadth`（广度门禁）→ `--stage coverage`（覆盖度门禁与 Delta 补搜）→ `--stage report`（终稿引用审计、防截断与注入披露） |
 | 每次调研从零开始、信源无法沉淀 | **自进化信源库飞轮**：`registry_cli.py` 自动提名本次新发现的 S/A 级优质信源写入 `sources_registry.yaml`，并支持 OPML 2.0 双向导出 |
-| 纯文本长报告难复核、分享或交给下游 AI 衔接 | **可选极简多主题可视化 HTML 报告 & AI 交接导出**：`visualizer.py` 一键生成零 CDN 依赖的自适应编辑部风单页报告，支持一键切换页面大小（`标准 / 宽屏 / 铺满`）；默认 **`正文`** 页纯净聚焦报告核心成果，目录支持左右切换、通过中间竖线拖拽调宽与点击/拖至边缘一键收起展开，以及通过目录标题下方横线收起/展开目录标题栏；独立 **`洞察`** 页聚焦报告正文内容可视化（核心论点卡片、自动提炼量化指标、章节深度与引用密度图、高频概念实体图谱、对比矩阵汇总）；**`信源`** 页整合全部信源质量图表（象限散点、生态环形、五维雷达、5×4 可点击热力矩阵、时效时间线、Top-12 排行、信源家族榜）与可检索台账；**`审计`** 页收纳反面证据/信息盲区/筛选漏斗/淘汰与检索轨迹；顶栏提供聚合单点 5 主题配色选择器、专属离线 Favicon，以及一键导出/复制 **AI 交接文件**（`ledger.py export-ai` 同步支持 CLI 导出 `.md` / `.json`，方便直接交付给其他 AI 继续下一步工作） |
+| 纯文本长报告难复核、分享或交给下游 AI 衔接 | **可选极简双语多主题可视化 HTML 报告 & AI 交接导出**：`visualizer.py` 将 `assets/report.css` 与 `assets/report.js` 内联打包为零 CDN 依赖的自适应单页报告，支持**一键中英文无缝切换**（顶栏 `EN` / `中`，全量界面、图表、筛选与提示词双语联动，同目录存在 `report_en.md` / `report_zh.md` 时自动切换完整双语正文/目录/洞察）、一键切换页面大小（`标准 / 宽屏 / 铺满`）；默认 **`正文`** 页纯净聚焦报告成果，目录支持左右切换与极致无感竖/横分隔线拖拽调宽及点击收起展开；独立 **`洞察`** 页聚焦报告正文内容可视化；**`信源`** 页整合全部信源质量图表与可检索台账；**`审计`** 页收纳反面证据/信息盲区/筛选漏斗/淘汰与检索轨迹；顶栏提供聚合单点 5 主题配色选择器、专属离线 Favicon，以及一键导出/复制 **AI 交接文件**（`ledger.py export-ai` 同步支持 CLI 导出 `.md` / `.json`） |
 
 ---
 
@@ -155,8 +155,9 @@ python scripts/ledger.py export-brief --run-dir runs/<run_id> --out runs/<run_id
 python scripts/ledger.py verify-integrity --run-dir runs/<run_id>
 python scripts/gate_check.py --stage report --run-dir runs/<run_id> --report runs/<run_id>/report.md
 
-# 8. （可选）一键生成极简 5 主题可视化 HTML 报告，及面向下游 AI 的结构化交接文件（.md / .json）
-python scripts/visualizer.py render --run-dir runs/<run_id> --style paper --theme system
+# 8. （可选）一键生成极简中英双语 5 主题可视化 HTML 报告，及面向下游 AI 的结构化交接文件（.md / .json）
+#    （同目录放置 report_en.md 或 report_zh.md 即可自动开启完整双语正文切换，也可用 --report-en / --lang 指定）
+python scripts/visualizer.py render --run-dir runs/<run_id> --style paper --theme system --lang auto
 python scripts/ledger.py export-ai --run-dir runs/<run_id> --format md --out runs/<run_id>/ai_handoff.md
 
 # 9. 查看偏好配置、自动提名高分域名、订阅源存活巡检、多轮运行管理/对比与导出 OPML 2.0
@@ -187,16 +188,18 @@ deep-intel-curator/
 ├── SKILL.md                         # Skill 主入口规范（渐进式披露）
 ├── README.md / README.zh-CN.md      # 中英文双语文档
 ├── assets/
-│   └── icon.svg                     # Skill 专属几何图标（用于 README 及 HTML 报告标签页 Favicon）
+│   ├── icon.svg                     # Skill 专属几何图标（用于 README 及 HTML 报告标签页 Favicon）
+│   ├── report.css                   # 可视化报告样式表（渲染时内联打包进零 CDN 单文件 HTML）
+│   └── report.js                    # 可视化报告交互脚本（中英文切换、目录分隔线、主题、导出）
 ├── pyproject.toml                   # 项目元数据与可选依赖声明
 ├── scripts/
-│   ├── _common.py                   # URL/DOI/arXiv 规范化、中英文相似度、安全扫描器
+│   ├── _common.py                   # URL/DOI/arXiv 规范化、中英文相似度、安全与通用 CLI 辅助
 │   ├── ledger.py                    # 确定性运行台账与状态机 CLI
 │   ├── harvester.py                 # 零 Key + L1 多源并发采集器
 │   ├── fetcher.py                   # 分级正文 Markdown 抽取 + 防 Prompt Injection 隔离
 │   ├── scorer.py                    # 七维分意图打分、黑名单过滤、CJK/EN 去重、RRF 与单根域上限
 │   ├── gate_check.py                # 广度 -> 覆盖度 -> 终稿审计三阶段硬门禁
-│   ├── visualizer.py                # 极简 5 主题编辑部风可视化 HTML 报告生成器（纯 SVG 零 CDN）
+│   ├── visualizer.py                # 极简中英双语 5 主题编辑部风可视化 HTML 报告生成器（纯 SVG 零 CDN）
 │   └── registry_cli.py              # 七维矩阵审计、广度矩阵规划、白名单管理与 OPML 2.0 同步
 ├── references/                      # 按运行模式按需加载的操作手册
 │   ├── workflow-deep-dive.md

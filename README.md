@@ -34,7 +34,7 @@ Asking an AI agent directly to "search and summarize topic X" often leads to two
 | Uncalibrated LLM scoring | **Two-Stage Explainable 100-Point Scoring** (0–50 deterministic Python rule score + 0–50 fulltext LLM semantic rubric) |
 | Premature wrap-up & hallucinated links | **Tri-Stage Hard Verification Gates** (`gate_check.py`: `--stage breadth` enforces pre-fetch breadth; `--stage coverage` forces Delta search on gaps; `--stage report` blocks hallucinated `[E#]` IDs, truncation placeholders, and undisclosed prompt injections) |
 | Ephemeral one-off research | **Self-Evolving Source Flywheel** (`registry_cli.py` nominates newly discovered S/A-tier domains for promotion into `sources_registry.yaml` with OPML 2.0 export) |
-| Plain text walls hard to review, share, or hand off to other AIs | **Optional Minimalist Multi-Theme Visual HTML Report & AI Handoff Export** (`visualizer.py` renders a zero-CDN, viewport-adaptive editorial report with 1-click Page Size switcher `标准/宽屏/铺满`, distraction-free Report view `正文` featuring Left/Right switchable TOC with center vertical splitter resize/collapse & horizontal TOC-header divider collapse, report-content Visual Analytics tab `洞察` [TL;DR cards, extracted quantitative metrics, section depth, key concepts, comparison tables hub], unified `信源` tab combining all source analytics charts with filterable Evidence Cards & CSV export, `审计` tab for relocated counterevidence/blind-spots/drops/hops, single-dot 5-theme picker `paper|swiss|nordic|sepia|mono`, embedded SVG favicon, and 1-click **AI Handoff Export** via `ledger.py export-ai` / topbar button producing structured XML-delimited Markdown `.md` & `.json` for downstream AI agents) |
+| Plain text walls hard to review, share, or hand off to other AIs | **Optional Minimalist Bilingual Multi-Theme Visual HTML Report & AI Handoff Export** (`visualizer.py` inlines `assets/report.css` & `assets/report.js` into a zero-CDN, viewport-adaptive editorial report with 1-click **ZH/EN switching** [`EN`/`中`, auto-detecting companion `report_en.md`/`report_zh.md` for full dual-language prose/TOC/Insights alongside bilingual UI & SVG charts], 1-click Page Size switcher `标准/宽屏/铺满`, distraction-free Report view `正文 / Report` featuring Left/Right switchable TOC with whisper-quiet vertical & horizontal dividers, report-content Visual Analytics tab `洞察 / Insights`, unified `信源 / Sources` tab with source charts + filterable Evidence Cards & CSV export, `审计 / Audit` tab for relocated counterevidence/blind-spots/drops/hops, single-dot 5-theme picker `paper|swiss|nordic|sepia|mono`, embedded SVG favicon, and 1-click **AI Handoff Export** via `ledger.py export-ai` / topbar button) |
 
 ---
 
@@ -155,8 +155,9 @@ python scripts/ledger.py export-brief --run-dir runs/<run_id> --out runs/<run_id
 python scripts/ledger.py verify-integrity --run-dir runs/<run_id>
 python scripts/gate_check.py --stage report --run-dir runs/<run_id> --report runs/<run_id>/report.md
 
-# 8. (Optional) Generate minimalist 5-theme visual HTML report & structured AI Handoff package (.md / .json)
-python scripts/visualizer.py render --run-dir runs/<run_id> --style paper --theme system
+# 8. (Optional) Generate minimalist bilingual 5-theme visual HTML report & structured AI Handoff package (.md / .json)
+#    (Place report_en.md or report_zh.md alongside report.md, or pass --report-en / --lang auto|zh|en)
+python scripts/visualizer.py render --run-dir runs/<run_id> --style paper --theme system --lang auto
 python scripts/ledger.py export-ai --run-dir runs/<run_id> --format md --out runs/<run_id>/ai_handoff.md
 
 # 9. Nominate new domains (with auto-detected RSS feeds), health-check feeds, list/diff runs & export OPML 2.0
@@ -187,16 +188,18 @@ deep-intel-curator/
 ├── SKILL.md                         # Primary agent skill entry point (progressive disclosure)
 ├── README.md / README.zh-CN.md      # Bilingual documentation
 ├── assets/
-│   └── icon.svg                     # Geometric brand icon (used in README & HTML report favicon)
+│   ├── icon.svg                     # Geometric brand icon (used in README & HTML report favicon)
+│   ├── report.css                   # Standalone report stylesheet (inlined into zero-CDN HTML at render time)
+│   └── report.js                    # Standalone report controller (ZH/EN i18n, TOC dividers, themes, exports)
 ├── pyproject.toml                   # Package metadata & optional extras
 ├── scripts/
-│   ├── _common.py                   # Canonical URL/DOI/arXiv hashing, CJK similarity, security scanners
+│   ├── _common.py                   # Canonical URL/DOI/arXiv hashing, CJK similarity, security & CLI helpers
 │   ├── ledger.py                    # Deterministic run state machine & evidence ledger CLI
 │   ├── harvester.py                 # Concurrent zero-key + L1 multi-source harvester
 │   ├── fetcher.py                   # Tiered fulltext Markdown extractor + prompt-injection isolation
 │   ├── scorer.py                    # 7-factor intent scoring, blacklist, CJK/EN dedup, RRF & root-domain cap
 │   ├── gate_check.py                # Tri-stage hard verification gates (breadth -> coverage -> report)
-│   ├── visualizer.py                # Minimalist 5-theme editorial HTML report generator (zero-CDN SVG)
+│   ├── visualizer.py                # Minimalist bilingual 5-theme editorial HTML report generator (zero-CDN SVG)
 │   └── registry_cli.py              # 7-factor matrix auditor, breadth planner, registry & OPML 2.0 CLI
 ├── references/                      # On-demand playbooks loaded per mode
 │   ├── workflow-deep-dive.md

@@ -185,12 +185,12 @@ python "<SKILL_DIR>/scripts/gate_check.py" --stage coverage --run-dir "<RUN_DIR>
    python "<SKILL_DIR>/scripts/ledger.py" export-ai --run-dir "<RUN_DIR>" --format md --out "<RUN_DIR>/ai_handoff.md"
    ```
    Output: `<RUN_DIR>/report_visual.html` (viewport-adaptive layout with Page Size
-   switcher, content-focused `正文` view with interactive vertical/horizontal TOC
-   dividers, report-content `洞察` visual analytics tab, consolidated `信源` source
-   charts + filterable ledger + CSV export, `审计` process/counterevidence/drop/hop tab,
-   single-dot 5-theme picker `paper|swiss|nordic|sepia|mono`, icon-only Light/Dark/System
-   switch, embedded AI Handoff export menu, SVG favicon, and PDF print CSS) and
-   `<RUN_DIR>/ai_handoff.md` (or `--format json`).
+   switcher, built-in **ZH / EN bilingual toggle** switching UI/charts and—when a companion
+   `report_en.md` or `report_zh.md` is provided via auto-detection or `--report-en`—full
+   report prose/TOC/Insights, whisper-quiet vertical/horizontal TOC dividers, report-content
+   `洞察 / Insights` tab, consolidated `信源 / Sources` charts + ledger + CSV export,
+   `审计 / Audit` tab, single-dot 5-theme picker `paper|swiss|nordic|sepia|mono`, embedded
+   AI Handoff export menu, SVG favicon, and PDF print CSS) and `<RUN_DIR>/ai_handoff.md`.
 
 ### Stage 6 — Source Flywheel, Feed Health & Recurring Diff
 - Nominate newly discovered S/A-tier domains (automatically surfacing auto-detected

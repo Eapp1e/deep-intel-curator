@@ -941,7 +941,7 @@ def test_round5_visualizer_markdown_edge_cases_and_wcag_aa() -> None:
     multi = _render_inline_md("Supported by [E1, E2] and [E1][E2].", cards)
     assert multi.count("data-cite=") == 4
 
-    vis_src = (SCRIPTS_DIR / "visualizer.py").read_text(encoding="utf-8")
+    css_src = (SCRIPTS_DIR.parent / "assets" / "report.css").read_text(encoding="utf-8")
 
     def _lum(hex_c: str) -> float:
         h = hex_c.lstrip("#")
@@ -953,7 +953,7 @@ def test_round5_visualizer_markdown_edge_cases_and_wcag_aa() -> None:
         l1, l2 = _lum(c1), _lum(c2)
         return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
 
-    blocks = re.findall(r'(\[data-style="([^"]+)"\](?:\[data-scheme="([^"]+)"\])?\s*\{\{[^}]+\}\})', vis_src)
+    blocks = re.findall(r'(\[data-style="([^"]+)"\](?:\[data-scheme="([^"]+)"\])?\s*\{[^}]+\})', css_src)
     assert len(blocks) == 10
     for full, style, scheme in blocks:
         vm = dict(re.findall(r"--([\w-]+):\s*(#[0-9A-Fa-f]{6})", full))
@@ -1248,6 +1248,14 @@ def test_visualizer_fluid_layout_content_focus_and_brand_favicon(tmp_path: Path)
         "information_gain": 17, "evidence_rigor": 14, "depth_actionability": 14, "key_facts": ["Fact 1"],
     }])).returncode == 0
     (rd / "report.md").write_text(sample_md, encoding="utf-8")
+    (rd / "report_en.md").write_text(
+        "# 2026 Frontier Research Report\n\n"
+        "## Executive Summary\n- **Finding 1 (High)**: System throughput reached **5.48x** [E1].\n\n"
+        "## Deep Synthesis\n### 1. Architecture Evolution\nEnglish prose body discussing `vLLM` and `Laminar` [E1].\n\n"
+        "| Engine | Speedup |\n| --- | --- |\n| Laminar | **5.48x** |\n\n"
+        "## Counterevidence & Disputes\nCluster scale threshold remains debated.\n",
+        encoding="utf-8",
+    )
 
     # Verify CLI AI handoff export (Markdown + JSON)
     r_ai = _run_cli("ledger.py", "export-ai", "--run-dir", str(rd), "--format", "md")
@@ -1260,13 +1268,16 @@ def test_visualizer_fluid_layout_content_focus_and_brand_favicon(tmp_path: Path)
     meta = json.loads(r_vis.stdout)
     assert meta["process_sections_relocated"] is True
     assert meta["appendix_relocated"] is True
+    assert meta["dual_language_body"] is True
 
     html_txt = (rd / "report_visual.html").read_text(encoding="utf-8")
     # Embedded custom SVG favicon
     assert '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,' in html_txt
     assert "%23E05536" in html_txt
-    # Viewport-adaptive layout, Page Size, single-dot theme picker, AI export menu (no native togglePopover clash)
+    # Viewport-adaptive layout, Page Size, ZH/EN switcher, single-dot theme picker, AI export menu (no native togglePopover clash)
     assert "--base-fs: clamp(" in html_txt and "--page-max: min(90vw, 1920px);" in html_txt
+    assert 'id="lang-toggle-btn"' in html_txt and "function toggleLang()" in html_txt and "const HAS_DUAL_LANG = true;" in html_txt
+    assert "English prose body discussing" in html_txt
     assert 'id="theme-picker-btn"' in html_txt and 'id="theme-menu"' in html_txt
     assert 'id="ai-export-btn"' in html_txt and "function exportAiHandoff(" in html_txt
     assert "function dicToggleMenu(" in html_txt and 'onclick="togglePopover(' not in html_txt
