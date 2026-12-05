@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Shared utilities, constants, URL canonicalization, CJK similarity, and security scanners.
-
-Ported/adapted from MIT-licensed designs in:
-- mvanhorn/last30days-skill (RRF_K, URL normalization, CJK near-duplicate, per-platform log1p scaling)
-- affaan-m/ECC (untrusted source prompt-injection pattern scanning)
-- bytedance/deer-flow & obra/superpowers (mode thresholds & hard verification gates)
-"""
+"""Core constants, unified assets/sources.yaml loader, canonicalization, CJK similarity, security & _workspace helpers."""
 from __future__ import annotations
 
 import fnmatch
@@ -29,7 +23,6 @@ except ImportError:  # pragma: no cover
 
 
 def ensure_utf8_stdio() -> None:
-    """Force UTF-8 on Windows consoles so Chinese JSON/Markdown never mangles."""
     if sys.platform != "win32":
         return
     for name in ("stdout", "stderr"):
@@ -46,8 +39,8 @@ def ensure_utf8_stdio() -> None:
 
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
-RESOURCES_DIR = SKILL_ROOT / "resources"
-DOMAIN_PACKS_DIR = RESOURCES_DIR / "domain_packs"
+ASSETS_DIR = SKILL_ROOT / "assets"
+SOURCES_CONFIG_PATH = ASSETS_DIR / "sources.yaml"
 
 ARCHETYPES = ["primary_authoritative", "structured_data_artifacts", "deep_editorial", "community_practitioner"]
 ARCHETYPE_ALIASES = {
@@ -66,78 +59,47 @@ RRF_K = 60
 
 WORKSPACE_DIR_NAME = "_workspace"
 INTERNAL_STATE_FILES = (
-    "run_manifest.json",
-    "discovered_sources.json",
-    "query_matrix.json",
-    "hops.jsonl",
-    "raw_items.jsonl",
-    "scored_candidates.jsonl",
-    "dropped_items.jsonl",
-    "fetch_manifest.json",
-    "domain_fingerprints.json",
-    "evidence_cards.jsonl",
-    "bib_appendix.md",
-    "synthesis_brief.md",
+    "run_manifest.json", "discovered_sources.json", "query_matrix.json",
+    "hops.jsonl", "raw_items.jsonl", "scored_candidates.jsonl", "dropped_items.jsonl",
+    "fetch_manifest.json", "domain_fingerprints.json", "evidence_cards.jsonl",
+    "bib_appendix.md", "synthesis_brief.md",
 )
 INTERNAL_STATE_DIRS = ("fulltexts", "html_cache", "tmp")
-LEGACY_MARKER_FILES = (
-    "run_manifest.json",
-    "evidence_cards.jsonl",
-    "scored_candidates.jsonl",
-    "raw_items.jsonl",
-    "hops.jsonl",
-)
+LEGACY_MARKER_FILES = ("run_manifest.json", "evidence_cards.jsonl", "scored_candidates.jsonl", "raw_items.jsonl", "hops.jsonl")
 TEMP_INPUT_PATTERNS = (
-    "batch_*.json",
-    "batch_*.jsonl",
-    "cards_*.json",
-    "cards_*.jsonl",
-    "plan_input.json",
-    "discovered_input.json",
-    "*_batch.json",
-    "*_batch.jsonl",
-    "*_input.json",
-    "*_input.jsonl",
-    "tmp_*.json",
-    "tmp_*.jsonl",
+    "batch_*.json", "batch_*.jsonl", "cards_*.json", "cards_*.jsonl",
+    "plan_input.json", "discovered_input.json", "*_batch.json", "*_batch.jsonl",
+    "*_input.json", "*_input.jsonl", "tmp_*.json", "tmp_*.jsonl",
 )
 
 MODE_CONFIGS: dict[str, dict[str, Any]] = {
     "radar": {
-        "description": "Fast multi-source news & trend radar (recent 7-30 days)",
         "half_life_days": 14.0, "top_k_fetch": 18, "min_per_perspective": 2, "max_per_domain": 3,
         "required_perspectives": ["primary_official", "domain_analysis", "community_feedback"],
         "min_raw_candidates": 12, "min_raw_root_domains": 5, "min_archetypes": 2, "max_root_share": 0.38,
         "min_independent_domains": 8, "min_sa_cards": 6, "min_primary_ratio": 0.15,
-        "min_counterevidence": 1, "min_fulltext_ratio": 0.60, "min_hops": 3,
-        "max_delta_rounds": 1, "max_report_retries": 2,
+        "min_counterevidence": 1, "min_fulltext_ratio": 0.60, "min_hops": 3, "max_delta_rounds": 1,
     },
     "source-hunt": {
-        "description": "Discover, test, and tier high-value information sources for a domain",
         "half_life_days": 180.0, "top_k_fetch": 25, "min_per_perspective": 3, "max_per_domain": 2,
         "required_perspectives": ["primary_official", "domain_analysis", "community_feedback"],
         "min_raw_candidates": 25, "min_raw_root_domains": 10, "min_archetypes": 3, "max_root_share": 0.30,
         "min_independent_domains": 15, "min_sa_cards": 10, "min_primary_ratio": 0.25,
-        "min_counterevidence": 0, "min_fulltext_ratio": 0.70, "min_hops": 4,
-        "max_delta_rounds": 2, "max_report_retries": 2,
+        "min_counterevidence": 0, "min_fulltext_ratio": 0.70, "min_hops": 4, "max_delta_rounds": 2,
     },
     "deep-dive": {
-        "description": "Standard deep topic research with breadth, depth, and counter-evidence",
         "half_life_days": 180.0, "top_k_fetch": 30, "min_per_perspective": 3, "max_per_domain": 3,
         "required_perspectives": list(PERSPECTIVES),
         "min_raw_candidates": 25, "min_raw_root_domains": 8, "min_archetypes": 3, "max_root_share": 0.35,
         "min_independent_domains": 12, "min_sa_cards": 8, "min_primary_ratio": 0.30,
-        "min_counterevidence": 2, "min_fulltext_ratio": 0.80, "min_hops": 6,
-        "max_delta_rounds": 2, "max_report_retries": 3,
+        "min_counterevidence": 2, "min_fulltext_ratio": 0.80, "min_hops": 6, "max_delta_rounds": 2,
     },
     "ultra": {
-        "description": "Exhaustive parallel research with red-team adversarial critique",
         "half_life_days": 180.0, "top_k_fetch": 45, "min_per_perspective": 4, "max_per_domain": 3,
         "required_perspectives": list(PERSPECTIVES),
         "min_raw_candidates": 40, "min_raw_root_domains": 12, "min_archetypes": 4, "max_root_share": 0.32,
         "min_independent_domains": 20, "min_sa_cards": 14, "min_primary_ratio": 0.35,
-        "min_counterevidence": 3, "min_fulltext_ratio": 0.85, "min_hops": 10,
-        "max_delta_rounds": 2, "max_report_retries": 3,
+        "min_counterevidence": 3, "min_fulltext_ratio": 0.85, "min_hops": 10, "max_delta_rounds": 2,
     },
 }
 
@@ -178,8 +140,7 @@ def read_jsonl(path: Path, *, strict: bool = False) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     with path.open("r", encoding="utf-8") as f:
         for line in f:
-            line = line.strip()
-            if not line:
+            if not (line := line.strip()):
                 continue
             try:
                 rows.append(json.loads(line))
@@ -211,26 +172,14 @@ def load_yaml(path: Path, default: Any = None) -> Any:
     if yaml is not None:
         data = yaml.safe_load(text)
         return default if data is None else data
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError as exc:  # pragma: no cover
-        raise RuntimeError(f"PyYAML is required to read {path}: {exc}") from exc
+    return json.loads(text)  # pragma: no cover
 
 
-def save_yaml(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if yaml is not None:
-        path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=100), encoding="utf-8")
-    else:  # pragma: no cover
-        write_json(path, data)
-
-
-def load_json_input(args: Any, *, allow_jsonl: bool = False) -> Any:
-    """Load JSON (or JSONL when allow_jsonl=True) from --file, --json, or stdin."""
-    if getattr(args, "file", None):
-        raw = Path(args.file).read_text(encoding="utf-8").strip()
-    elif getattr(args, "json", None):
-        raw = str(args.json).strip()
+def load_json_payload(*, file_path: str | None = None, json_str: str | None = None, allow_jsonl: bool = False) -> Any:
+    if file_path:
+        raw = Path(file_path).read_text(encoding="utf-8").strip()
+    elif json_str:
+        raw = str(json_str).strip()
     else:
         raw = sys.stdin.read().strip()
     if not raw:
@@ -241,54 +190,25 @@ def load_json_input(args: Any, *, allow_jsonl: bool = False) -> Any:
 
 
 def emit_text_output(text: str, out_path: str | None, summary: dict[str, Any] | None = None) -> None:
-    """Write text to --out file (printing JSON summary) or stream directly to stdout."""
     if out_path:
         p = Path(out_path).expanduser().resolve()
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")
-        payload = dict(summary or {"status": "ok"})
-        payload["out"] = str(p)
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        print(json.dumps({**(summary or {"status": "ok"}), "out": str(p)}, ensure_ascii=False, indent=2))
     else:
         print(text, end="")
 
 
-def load_profile(profile_path: Path = RESOURCES_DIR / "profile.yaml") -> dict[str, Any]:
-    data = load_yaml(profile_path, {}) or {}
+def load_sources_config(config_path: Path = SOURCES_CONFIG_PATH) -> dict[str, Any]:
+    data = load_yaml(config_path, {}) or {}
     return data if isinstance(data, dict) else {}
 
 
-def resolve_feed_url(feed_url: str, profile: dict[str, Any] | None = None) -> str:
-    """Resolve standard http(s) feed URLs or `rsshub://path` shorthand via env/profile."""
-    raw = str(feed_url or "").strip()
-    if not raw or not raw.lower().startswith("rsshub://"):
-        return raw
-    route = raw[len("rsshub://"):].lstrip("/")
-    prof = profile if profile is not None else load_profile()
-    base = (
-        os.environ.get("RSSHUB_BASE_URL", "").strip()
-        or str((prof.get("integrations") or {}).get("rsshub_base_url") or "").strip()
-    ).rstrip("/")
-    return f"{base}/{route}" if base else ""
-
-
-def list_domain_packs(packs_dir: Path = DOMAIN_PACKS_DIR) -> dict[str, dict[str, Any]]:
-    packs: dict[str, dict[str, Any]] = {}
-    if not packs_dir.exists():
-        return packs
-    for yf in sorted(packs_dir.glob("*.yaml")):
-        data = load_yaml(yf, {}) or {}
-        if isinstance(data, dict):
-            packs[str(data.get("pack_id") or yf.stem).strip().lower()] = data
-    return packs
-
-
-def detect_domain_pack(topic: str, requested: str = "auto", packs_dir: Path = DOMAIN_PACKS_DIR) -> str:
-    """Resolve active domain pack using weighted strong/weak signals and negative-context exclusions."""
+def detect_domain_pack(topic: str, requested: str = "auto", config_path: Path = SOURCES_CONFIG_PATH) -> str:
     req = str(requested or "auto").strip().lower()
     if req == "universal":
         return "universal"
-    packs = list_domain_packs(packs_dir)
+    packs = load_sources_config(config_path).get("domain_packs") or {}
     aliased = DOMAIN_PACK_ALIASES.get(req, req)
     if aliased != "auto" and aliased in packs:
         return aliased
@@ -298,17 +218,17 @@ def detect_domain_pack(topic: str, requested: str = "auto", packs_dir: Path = DO
 
     best_pack, best_score = "universal", 0
     for pid, pdata in packs.items():
+        if not isinstance(pdata, dict):
+            continue
         kw = pdata.get("match_keywords") or {}
         cleaned = text
         for ex in kw.get("exclude_phrases") or []:
-            ex_s = str(ex).strip()
-            if ex_s:
+            if ex_s := str(ex).strip():
                 cleaned = re.sub(re.escape(ex_s), " ", cleaned, flags=re.IGNORECASE)
         cleaned_l = cleaned.lower()
-
         score = 0
         for weight, en_keys, zh_keys in (
-            (2, (kw.get("strong_en") or []) + (kw.get("en") or []), (kw.get("strong_zh") or []) + (kw.get("zh") or [])),
+            (2, kw.get("strong_en") or [], kw.get("strong_zh") or []),
             (1, kw.get("weak_en") or [], kw.get("weak_zh") or []),
         ):
             for tok in (str(x).strip().lower() for x in en_keys):
@@ -318,25 +238,22 @@ def detect_domain_pack(topic: str, requested: str = "auto", packs_dir: Path = DO
                 if tok and tok in cleaned:
                     score += weight
         if score > best_score:
-            best_pack, best_score = pid, score
+            best_pack, best_score = str(pid), score
     return best_pack if best_score >= 2 else "universal"
 
 
 def load_effective_source_matrix(
-    *,
-    domain_pack: str = "universal",
-    run_dir: Path | None = None,
-    matrix_path: Path = RESOURCES_DIR / "source_matrix.yaml",
-    packs_dir: Path = DOMAIN_PACKS_DIR,
+    *, domain_pack: str = "universal", run_dir: Path | None = None, config_path: Path = SOURCES_CONFIG_PATH,
 ) -> dict[str, Any]:
-    """Merge universal base matrix + optional domain pack + run-local discovered_sources.json."""
-    base = load_yaml(matrix_path, {}) or {}
+    """Merge universal base + optional domain pack + run-local discovered_sources.json from assets/sources.yaml."""
+    cfg = load_sources_config(config_path)
+    univ = cfg.get("universal") or {}
     platforms: dict[str, dict[str, Any]] = {}
     intent_bundles: dict[str, Any] = {
-        k: dict(v) for k, v in (base.get("intent_bundles") or {}).items() if isinstance(v, dict)
+        k: dict(v) for k, v in (univ.get("intent_bundles") or {}).items() if isinstance(v, dict)
     }
 
-    def _merge_platforms(src: dict[str, Any], origin: str) -> None:
+    def _merge(src: dict[str, Any], origin: str) -> None:
         for dom, prof in (src or {}).items():
             if isinstance(prof, dict):
                 p = dict(prof)
@@ -344,32 +261,30 @@ def load_effective_source_matrix(
                 p.setdefault("origin", origin)
                 platforms[str(dom).strip().lower()] = p
 
-    _merge_platforms(base.get("platforms") or {}, "universal_base")
-    resolved_pack = DOMAIN_PACK_ALIASES.get(str(domain_pack or "universal").lower(), str(domain_pack or "universal").lower())
+    _merge(univ.get("platforms") or {}, "universal_base")
+    resolved = DOMAIN_PACK_ALIASES.get(str(domain_pack or "universal").lower(), str(domain_pack or "universal").lower())
     active_pack = "universal"
-    if resolved_pack != "universal":
-        pdata = list_domain_packs(packs_dir).get(resolved_pack)
-        if isinstance(pdata, dict):
-            active_pack = resolved_pack
-            _merge_platforms(pdata.get("platforms") or {}, f"pack:{resolved_pack}")
-            for ik, iv in (pdata.get("intent_bundles") or {}).items():
-                if isinstance(iv, dict):
-                    intent_bundles[ik] = dict(iv)
+    if resolved != "universal" and isinstance(pdata := (cfg.get("domain_packs") or {}).get(resolved), dict):
+        active_pack = resolved
+        _merge(pdata.get("platforms") or {}, f"pack:{resolved}")
+        for ik, iv in (pdata.get("intent_bundles") or {}).items():
+            if isinstance(iv, dict):
+                intent_bundles[ik] = dict(iv)
 
     discovered_platforms: dict[str, dict[str, Any]] = {}
     if run_dir is not None:
-        disc_data = read_json(run_state_dir(Path(run_dir)) / "discovered_sources.json", {}) or {}
-        for row in disc_data.get("sources") or []:
-            dom = str(row.get("domain") or "").strip().lower() if isinstance(row, dict) else ""
-            if dom:
+        disc = read_json(run_state_dir(Path(run_dir)) / "discovered_sources.json", {}) or {}
+        for row in disc.get("sources") or []:
+            if isinstance(row, dict) and (dom := str(row.get("domain") or "").strip().lower()):
                 p = {**row, "archetype": normalize_archetype(row.get("archetype")), "origin": "run_discovered"}
                 platforms[dom] = discovered_platforms[dom] = p
 
     return {
         "active_domain_pack": active_pack,
-        "factor_weights": base.get("factor_weights") or {},
-        "intent_factor_weights": base.get("intent_factor_weights") or {},
-        "archetypes": base.get("archetypes") or {},
+        "tiers": cfg.get("tiers") or {},
+        "rss_feeds": cfg.get("rss_feeds") or [],
+        "factor_weights": cfg.get("factor_weights") or {},
+        "intent_factor_weights": cfg.get("intent_factor_weights") or {},
         "platforms": platforms,
         "discovered_platforms": discovered_platforms,
         "intent_bundles": intent_bundles,
@@ -410,8 +325,7 @@ def canonicalize_locator(raw_url: str) -> str:
         (ARXIV_RE, lambda g: f"arxiv:{g}"),
         (REDDIT_THREAD_RE, lambda g: f"reddit:{g.lower()}"),
     ):
-        m = pat.search(cleaned)
-        if m:
+        if m := pat.search(cleaned):
             return fmt(m.group(1))
     try:
         parsed = urlparse(cleaned)
@@ -450,7 +364,6 @@ def extract_domain(url: str) -> str:
 
 
 def extract_source_family(url: str, publisher: str | None = None) -> str:
-    """Return independent publisher family while preserving distinct multi-tenant authors/orgs."""
     domain = extract_domain(url)
     if not domain:
         return (publisher or "").strip().lower()
@@ -498,8 +411,7 @@ def parse_date_utc(raw: str | None) -> datetime | None:
         return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except Exception:
         pass
-    m = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", text)
-    if m:
+    if m := re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", text):
         try:
             return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), tzinfo=timezone.utc)
         except ValueError:
@@ -507,12 +419,7 @@ def parse_date_utc(raw: str | None) -> datetime | None:
     return None
 
 
-def recency_decay_score(
-    published_at: str | None,
-    anchor_date: str | None,
-    half_life_days: float = 180.0,
-    max_points: float = 10.0,
-) -> float:
+def recency_decay_score(published_at: str | None, anchor_date: str | None, half_life_days: float = 180.0, max_points: float = 10.0) -> float:
     pub = parse_date_utc(published_at)
     if pub is None:
         return round(max_points * 0.45, 2)
@@ -520,8 +427,7 @@ def recency_decay_score(
     delta_days = (anchor - pub).total_seconds() / 86400.0
     if delta_days < -2.0:
         return round(max_points * 0.45, 2)
-    score = max_points * math.pow(2.0, -max(0.0, delta_days) / max(half_life_days, 1.0))
-    return round(min(max_points, max(0.0, score)), 2)
+    return round(min(max_points, max(0.0, max_points * math.pow(2.0, -max(0.0, delta_days) / max(half_life_days, 1.0)))), 2)
 
 
 EN_STOPWORDS = frozenset({
@@ -529,10 +435,7 @@ EN_STOPWORDS = frozenset({
     "with", "from", "by", "at", "this", "that", "it", "what", "are", "do",
     "can", "be", "as", "or", "we", "our", "your", "new", "using", "why",
 })
-ZH_STOPWORDS = frozenset({
-    "的", "了", "在", "是", "和", "与", "及", "对", "将", "为", "被",
-    "中", "上", "下", "这", "那", "你", "我", "他", "如何", "什么", "为什么",
-})
+ZH_STOPWORDS = frozenset({"的", "了", "在", "是", "和", "与", "及", "对", "将", "为", "被", "中", "上", "下", "这", "那", "你", "我", "他", "如何", "什么", "为什么"})
 
 
 def normalize_for_similarity(text: str) -> str:
@@ -635,7 +538,7 @@ def run_state_dir(run_dir: Path, *, create: bool = False) -> Path:
     return ws
 
 
-def _format_file_size(num_bytes: int) -> str:
+def _fmt_size(num_bytes: int) -> str:
     if num_bytes < 1024:
         return f"{num_bytes} B"
     if num_bytes < 1024 * 1024:
@@ -643,199 +546,133 @@ def _format_file_size(num_bytes: int) -> str:
     return f"{num_bytes / (1024 * 1024):.2f} MB"
 
 
-_STAGE_LABELS_ZH = {
-    "stage_0_anchored": "初始化完成（调研中）",
-    "stage_1a_sources_discovered": "已完成动态寻源（调研中）",
-    "stage_1_planned": "已制定检索矩阵（调研中）",
-    "stage_2_harvesting": "正在采集信源（调研中）",
-    "stage_2_breadth_passed": "已通过广度门禁（待全文精读）",
-    "stage_3a_rule_scored": "已完成规则初筛（待全文抽取）",
-    "stage_3b_evidence_graded": "正在精读打分（调研中）",
-    "stage_4_coverage_passed": "已通过覆盖度门禁（待成文）",
+_STAGE_ZH = {
+    "stage_0_anchored": "初始化完成（调研中）", "stage_1a_sources_discovered": "已完成动态寻源",
+    "stage_1_planned": "已制定检索矩阵", "stage_2_harvesting": "正在采集信源",
+    "stage_2_breadth_passed": "已通过广度门禁", "stage_3a_rule_scored": "已完成规则打分",
+    "stage_3b_evidence_graded": "正在精读打分", "stage_4_coverage_passed": "已通过覆盖度门禁",
     "stage_4_coverage_overridden": "覆盖度达上限已放行（含盲区披露）",
-    "stage_5_report_verified": "已通过终稿核验",
-    "stage_6_finalized": "已归档交付",
+    "stage_5_report_verified": "已通过终稿核验", "stage_6_finalized": "已归档交付",
 }
-_STAGE_LABELS_EN = {
-    "stage_0_anchored": "Initialized (In Progress)",
-    "stage_1a_sources_discovered": "Sources Discovered (In Progress)",
-    "stage_1_planned": "Query Matrix Planned (In Progress)",
-    "stage_2_harvesting": "Harvesting Sources (In Progress)",
-    "stage_2_breadth_passed": "Breadth Gate Passed",
-    "stage_3a_rule_scored": "Rule Scored",
-    "stage_3b_evidence_graded": "Grading Evidence (In Progress)",
-    "stage_4_coverage_passed": "Coverage Gate Passed",
+_STAGE_EN = {
+    "stage_0_anchored": "Initialized", "stage_1a_sources_discovered": "Sources Discovered",
+    "stage_1_planned": "Planned", "stage_2_harvesting": "Harvesting",
+    "stage_2_breadth_passed": "Breadth Passed", "stage_3a_rule_scored": "Rule Scored",
+    "stage_3b_evidence_graded": "Grading Evidence", "stage_4_coverage_passed": "Coverage Passed",
     "stage_4_coverage_overridden": "Coverage Override Applied",
-    "stage_5_report_verified": "Report Verified",
-    "stage_6_finalized": "Finalized",
+    "stage_5_report_verified": "Report Verified", "stage_6_finalized": "Finalized",
 }
-_DELIVERABLES_ZH: tuple[tuple[str, str, str], ...] = (
+_DELIV_ZH = (
     ("report_visual.html", "交互式可视化报告（首选）", "日常阅读、中英文切换、洞察图表、信源筛选、打印 PDF"),
     ("report.md", "完整研究报告（Markdown 原文）", "归档到 Obsidian / Notion、纯文本检索、二次编辑"),
     ("report_en.md", "英文伴随版报告（Markdown）", "英文阅读与分享（同时为网页报告中英切换提供英文正文）"),
     ("report_zh.md", "中文伴随版报告（Markdown）", "中文阅读（与英文主报告组成网页双语切换）"),
     ("ai_handoff.md", "AI 交接上下文包（Markdown/XML）", "直接投喂给其他 AI 或 Agent 延续方案、代码或决策（保留 `[E#]` 溯源）"),
     ("ai_handoff.json", "AI 交接结构化数据（JSON）", "供脚本、工作流或自动化 Agent 直接解析"),
-    ("curated_sources.opml", "精选信源订阅包（OPML 2.0）", "导入 Follow / Inoreader 等 RSS 阅读器持续追踪"),
 )
-_DELIVERABLES_EN: tuple[tuple[str, str, str], ...] = (
+_DELIV_EN = (
     ("report_visual.html", "Interactive Visual Report (Start Here)", "Reading, ZH/EN toggle, visual insights, source filtering, PDF print"),
     ("report.md", "Full Research Report (Markdown)", "Archiving in Obsidian/Notion, full-text search, editing"),
     ("report_en.md", "English Companion Report (Markdown)", "English reading and bilingual HTML report source"),
     ("report_zh.md", "Chinese Companion Report (Markdown)", "Chinese reading and bilingual HTML report source"),
     ("ai_handoff.md", "AI Handoff Context (Markdown/XML)", "Paste into another AI/Agent for downstream tasks with `[E#]` citations"),
     ("ai_handoff.json", "Structured AI Handoff (JSON)", "Machine-readable schema for scripts and agent pipelines"),
-    ("curated_sources.opml", "Curated Source Feeds (OPML 2.0)", "Import into RSS readers for continuous monitoring"),
 )
 
 
 def write_run_readme(run_dir: Path) -> Path:
-    """Generate a clean, user-facing `<run_dir>/README.md` explaining what to open and when."""
+    """Generate clean, zero-emoji `<run_dir>/README.md` guiding users on what to open and when."""
     rd = Path(run_dir)
     state = run_state_dir(rd)
     manifest = read_json(state / "run_manifest.json", {}) or {}
-    cards = read_jsonl(state / "evidence_cards.jsonl")
-    hops = read_jsonl(state / "hops.jsonl")
-    raw_items = read_jsonl(state / "raw_items.jsonl")
+    cards, hops, raw_items = read_jsonl(state / "evidence_cards.jsonl"), read_jsonl(state / "hops.jsonl"), read_jsonl(state / "raw_items.jsonl")
     ft_dir = state / "fulltexts"
     ft_count = len(list(ft_dir.glob("*.md"))) if ft_dir.is_dir() else 0
-
-    valid_cards = [c for c in cards if c.get("grade") != "DROP"]
-    sa_count = sum(1 for c in valid_cards if c.get("grade") in {"S", "A"})
-    families = {c.get("source_family") or c.get("domain", "") for c in valid_cards if c.get("domain")}
+    valid = [c for c in cards if c.get("grade") != "DROP"]
+    sa_cnt = sum(1 for c in valid if c.get("grade") in {"S", "A"})
+    families = {c.get("source_family") or c.get("domain", "") for c in valid if c.get("domain")}
 
     topic = str(manifest.get("topic") or rd.name).strip()
-    anchor_date = str(manifest.get("anchor_date") or today_iso())
-    mode = str(manifest.get("mode") or "deep-dive")
-    domain_pack = str(manifest.get("domain_pack") or "universal")
+    anchor_date, mode, pack = str(manifest.get("anchor_date") or today_iso()), str(manifest.get("mode") or "deep-dive"), str(manifest.get("domain_pack") or "universal")
     stage = str(manifest.get("current_stage") or "stage_0_anchored")
-    langs = [str(x).lower() for x in (manifest.get("languages") or ["zh", "en"])]
-    use_zh = ("zh" in langs) or bool(re.search(r"[\u4e00-\u9fff]", topic))
+    use_zh = ("zh" in [str(x).lower() for x in (manifest.get("languages") or ["zh", "en"])]) or bool(re.search(r"[\u4e00-\u9fff]", topic))
 
-    catalog = _DELIVERABLES_ZH if use_zh else _DELIVERABLES_EN
-    known_names = {name for name, _, _ in catalog}
+    catalog = _DELIV_ZH if use_zh else _DELIV_EN
+    known = {n for n, _, _ in catalog}
     internal_set = set(INTERNAL_STATE_FILES) | set(INTERNAL_STATE_DIRS) | {WORKSPACE_DIR_NAME, "README.md"}
-
-    rows: list[tuple[str, str, str, str]] = []
-    for fname, role, when in catalog:
-        fp = rd / fname
-        if fp.is_file():
-            rows.append((fname, _format_file_size(fp.stat().st_size), role, when))
-
+    rows = [(fn, _fmt_size((rd / fn).stat().st_size), role, when) for fn, role, when in catalog if (rd / fn).is_file()]
     if rd.is_dir():
-        for entry in sorted(rd.iterdir(), key=lambda p: p.name.lower()):
-            if entry.is_file() and not entry.name.startswith(".") and entry.name not in known_names and entry.name not in internal_set and not is_temp_input_file(entry.name):
-                extra_role = "附加导出文件" if use_zh else "Additional Deliverable"
-                extra_when = "本次调研额外生成的衍生文件" if use_zh else "Additional output artifact produced in this run"
-                rows.append((entry.name, _format_file_size(entry.stat().st_size), extra_role, extra_when))
+        for e in sorted(rd.iterdir(), key=lambda p: p.name.lower()):
+            if e.is_file() and not e.name.startswith(".") and e.name not in known and e.name not in internal_set and not is_temp_input_file(e.name):
+                rows.append((e.name, _fmt_size(e.stat().st_size), "附加导出文件" if use_zh else "Additional Deliverable", "本次调研额外生成的衍生文件" if use_zh else "Additional output artifact"))
 
-    has_visual = (rd / "report_visual.html").is_file()
-    has_report = (rd / "report.md").is_file()
-    has_handoff = (rd / "ai_handoff.md").is_file() or (rd / "ai_handoff.json").is_file()
+    has_vis, has_rep = (rd / "report_visual.html").is_file(), (rd / "report.md").is_file()
+    hf_name = "ai_handoff.md" if (rd / "ai_handoff.md").is_file() else ("ai_handoff.json" if (rd / "ai_handoff.json").is_file() else "")
     ws_rel = f"{WORKSPACE_DIR_NAME}/" if state != rd else "./"
 
     if use_zh:
-        stage_lbl = _STAGE_LABELS_ZH.get(stage, stage)
         lines = [
-            f"# {topic}",
-            "",
-            f"- 调研日期：`{anchor_date}` | 模式：`{mode}` | 领域包：`{domain_pack}` | 状态：{stage_lbl}",
-            f"- 已核验信源：**{len(valid_cards)}** 条（S/A 级 **{sa_count}** 条，独立信源家族 **{len(families)}** 个，全文精读快照 **{ft_count}** 篇）",
-            "",
-            "## 先看哪个（快速开始）",
-            "",
+            f"# {topic}", "",
+            f"- 调研日期：`{anchor_date}` | 模式：`{mode}` | 领域包：`{pack}` | 状态：{_STAGE_ZH.get(stage, stage)}",
+            f"- 已核验信源：**{len(valid)}** 条（S/A 级 **{sa_cnt}** 条，独立信源家族 **{len(families)}** 个，全文精读快照 **{ft_count}** 篇）",
+            "", "## 先看哪个（快速开始）", "",
         ]
-        if has_visual:
+        if has_vis:
             lines.append("1. **日常阅读与查看图表**：直接双击打开 [`report_visual.html`](./report_visual.html)（单文件离线网页，内置正文、洞察图表、信源筛选、中英文切换与 AI 交接导出）。")
-        elif has_report:
-            lines.append("1. **阅读报告全文**：直接打开 [`report.md`](./report.md)。如需交互式网页版，可运行 `visualizer.py render` 生成 `report_visual.html`。")
+        elif has_rep:
+            lines.append("1. **阅读报告全文**：直接打开 [`report.md`](./report.md)。如需网页版，运行 `curator.py render` 即可生成 `report_visual.html`。")
         else:
             lines.append("当前调研仍在进行中，完成后会自动在此目录生成 `report_visual.html`、`report.md` 与 `ai_handoff.md`。")
-
-        if has_handoff:
-            hf_name = "ai_handoff.md" if (rd / "ai_handoff.md").is_file() else "ai_handoff.json"
+        if hf_name:
             lines.append(f"2. **交给其他 AI 继续干活**：直接上传或复制 [`{hf_name}`](./{hf_name})，已去除冗余排版并保留全部 `[E#]` 引用溯源。")
-        elif has_visual:
-            lines.append("2. **交给其他 AI 继续干活**：点击 `report_visual.html` 右上角的导出按钮，一键复制或下载 AI 交接文件。")
-        if has_report and has_visual:
-            lines.append("3. **归档或二次编辑**：使用 [`report.md`](./report.md)" + ("（英文版见 [`report_en.md`](./report_en.md)）" if (rd / "report_en.md").is_file() else "") + "。")
-
+        elif has_vis:
+            lines.append("2. **交给其他 AI 继续干活**：点击 `report_visual.html` 右上角导出按钮，一键复制或下载 AI 交接文件。")
+        if has_rep and has_vis:
+            en_note = "（英文版见 [`report_en.md`](./report_en.md)）" if (rd / "report_en.md").is_file() else ""
+            lines.append(f"3. **归档或二次编辑**：使用 [`report.md`](./report.md){en_note}。")
         lines.extend(["", "## 交付文件一览", ""])
-        if rows:
-            lines.extend([
-                "| 文件 | 大小 | 定位 | 什么时候用 |",
-                "| :--- | :---: | :--- | :--- |",
-                *(f"| [`{fn}`](./{fn}) | {sz} | {role} | {when} |" for fn, sz, role, when in rows),
-            ])
-        else:
-            lines.append("- 暂无最终交付文件（流水线执行完成后会自动更新此清单）。")
-
+        lines.extend(["| 文件 | 大小 | 定位 | 什么时候用 |", "| :--- | :---: | :--- | :--- |", *(f"| [`{fn}`](./{fn}) | {sz} | {r} | {w} |" for fn, sz, r, w in rows)] if rows else ["- 暂无最终交付文件（流水线完成后自动更新）。"])
         lines.extend([
-            "",
-            f"## 内部工作目录（`{ws_rel}`）",
-            "",
-            "以下为流水线自动维护的中间状态与审计账本，**日常阅读无需打开**；仅在需要溯源核查、增量续跑或重新渲染网页报告时才会用到：",
-            "",
-            f"- `evidence_cards.jsonl`：`[E#]` 证据卡总账本（共 {len(cards)} 条，有效入选 {len(valid_cards)} 条）",
+            "", f"## 内部工作目录（`{ws_rel}`）", "",
+            "以下为流水线自动维护的中间状态与审计账本，**日常阅读无需打开**；仅在溯源核查、增量续跑或重新渲染网页报告时使用：", "",
+            f"- `evidence_cards.jsonl`：`[E#]` 证据卡总账本（共 {len(cards)} 条，有效入选 {len(valid)} 条）",
             f"- `fulltexts/`：抓取并清洗后的信源正文 Markdown 原文（当前 {ft_count} 篇）",
             f"- `run_manifest.json` / `query_matrix.json` / `hops.jsonl`：运行参数、查询矩阵与检索轨迹（{len(hops)} 轮）",
             f"- `raw_items.jsonl` / `scored_candidates.jsonl` / `dropped_items.jsonl`：原始候选（{len(raw_items)} 条）、规则打分与淘汰审计记录",
-            "- `bib_appendix.md` / `synthesis_brief.md`：写作阶段生成的引用附录与证据提要",
-            "",
-            "提示：只需分享最终结论时，单独发送 `report_visual.html` 或 `report.md` 即可，无需附带 `_workspace/`。",
-            "",
+            "- `bib_appendix.md` / `synthesis_brief.md`：写作阶段生成的引用附录与证据提要", "",
+            "提示：只需分享最终结论时，单独发送 `report_visual.html` 或 `report.md` 即可，无需附带 `_workspace/`。", "",
         ])
     else:
-        stage_lbl = _STAGE_LABELS_EN.get(stage, stage)
         lines = [
-            f"# {topic}",
-            "",
-            f"- Anchor Date: `{anchor_date}` | Mode: `{mode}` | Domain Pack: `{domain_pack}` | Status: {stage_lbl}",
-            f"- Verified Evidence: **{len(valid_cards)}** cards (**{sa_count}** S/A-tier across **{len(families)}** independent source families, **{ft_count}** fulltext snapshots)",
-            "",
-            "## Start Here",
-            "",
+            f"# {topic}", "",
+            f"- Anchor Date: `{anchor_date}` | Mode: `{mode}` | Domain Pack: `{pack}` | Status: {_STAGE_EN.get(stage, stage)}",
+            f"- Verified Evidence: **{len(valid)}** cards (**{sa_cnt}** S/A-tier across **{len(families)}** families, **{ft_count}** fulltexts)",
+            "", "## Start Here", "",
         ]
-        if has_visual:
-            lines.append("1. **Read & Explore**: Open [`report_visual.html`](./report_visual.html) in any browser (offline single-file report with interactive charts, source filtering, ZH/EN toggle, and AI handoff export).")
-        elif has_report:
-            lines.append("1. **Read Report**: Open [`report.md`](./report.md). Run `visualizer.py render` to generate the interactive `report_visual.html`.")
+        if has_vis:
+            lines.append("1. **Read & Explore**: Open [`report_visual.html`](./report_visual.html) in any browser (offline interactive report with charts, source filtering, ZH/EN toggle, and AI handoff export).")
+        elif has_rep:
+            lines.append("1. **Read Report**: Open [`report.md`](./report.md). Run `curator.py render` to generate `report_visual.html`.")
         else:
-            lines.append("This research run is still in progress. Deliverables (`report_visual.html`, `report.md`, `ai_handoff.md`) will appear here upon completion.")
-
-        if has_handoff:
-            hf_name = "ai_handoff.md" if (rd / "ai_handoff.md").is_file() else "ai_handoff.json"
-            lines.append(f"2. **Continue in Another AI**: Attach or paste [`{hf_name}`](./{hf_name}) — compact, citation-verified context preserving all `[E#]` references.")
-        if has_report and has_visual:
-            lines.append("3. **Archive or Edit**: Use [`report.md`](./report.md) for note-taking tools (Obsidian, Notion) or downstream editing.")
-
+            lines.append("This run is in progress. Deliverables (`report_visual.html`, `report.md`, `ai_handoff.md`) will appear here when finished.")
+        if hf_name:
+            lines.append(f"2. **Continue in Another AI**: Attach or paste [`{hf_name}`](./{hf_name}) — compact citation-verified context.")
+        if has_rep and has_vis:
+            lines.append("3. **Archive or Edit**: Use [`report.md`](./report.md) for note-taking tools or editing.")
         lines.extend(["", "## Deliverables", ""])
-        if rows:
-            lines.extend([
-                "| File | Size | Role | When to Use |",
-                "| :--- | :---: | :--- | :--- |",
-                *(f"| [`{fn}`](./{fn}) | {sz} | {role} | {when} |" for fn, sz, role, when in rows),
-            ])
-        else:
-            lines.append("- No user deliverables generated yet (this index updates automatically as stages finish).")
-
+        lines.extend(["| File | Size | Role | When to Use |", "| :--- | :---: | :--- | :--- |", *(f"| [`{fn}`](./{fn}) | {sz} | {r} | {w} |" for fn, sz, r, w in rows)] if rows else ["- No deliverables generated yet."])
         lines.extend([
-            "",
-            f"## Internal Workspace (`{ws_rel}`)",
-            "",
-            "Machine-managed pipeline state and audit trails live under `_workspace/`. You can ignore this folder for normal reading; keep it only if you need source auditing, delta reruns, or HTML re-rendering:",
-            "",
-            f"- `evidence_cards.jsonl` — Graded `[E#]` evidence ledger ({len(cards)} total, {len(valid_cards)} kept)",
-            f"- `fulltexts/` — Extracted Markdown snapshots of read sources ({ft_count} files)",
-            f"- `run_manifest.json` / `query_matrix.json` / `hops.jsonl` — Run config, query matrix, and retrieval trail ({len(hops)} hops)",
-            f"- `raw_items.jsonl` / `scored_candidates.jsonl` / `dropped_items.jsonl` — Raw candidates ({len(raw_items)}), rule scores, and drop audit",
-            "- `bib_appendix.md` / `synthesis_brief.md` — Intermediate drafting materials",
-            "",
-            "Tip: To share findings with someone else, send `report_visual.html` or `report.md` alone — `_workspace/` is not required.",
-            "",
+            "", f"## Internal Workspace (`{ws_rel}`)", "",
+            "Pipeline state and audit trails live under `_workspace/` (ignore for everyday reading; keep for audits, reruns, or re-rendering):", "",
+            f"- `evidence_cards.jsonl` — Graded `[E#]` evidence ledger ({len(cards)} total, {len(valid)} kept)",
+            f"- `fulltexts/` — Extracted Markdown snapshots ({ft_count} files)",
+            f"- `run_manifest.json` / `query_matrix.json` / `hops.jsonl` — Config, query matrix, retrieval hops ({len(hops)})",
+            f"- `raw_items.jsonl` / `scored_candidates.jsonl` / `dropped_items.jsonl` — Raw candidates ({len(raw_items)}), scores, drop audit",
+            "- `bib_appendix.md` / `synthesis_brief.md` — Intermediate drafting materials", "",
+            "Tip: Send `report_visual.html` or `report.md` alone when sharing findings — `_workspace/` is not required.", "",
         ])
 
-    readme_path = rd / "README.md"
+    readme = rd / "README.md"
     rd.mkdir(parents=True, exist_ok=True)
-    readme_path.write_text("\n".join(lines), encoding="utf-8")
-    return readme_path
+    readme.write_text("\n".join(lines), encoding="utf-8")
+    return readme

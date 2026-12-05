@@ -36,13 +36,12 @@ import requests
 from bs4 import BeautifulSoup, Comment, Tag
 from requests.adapters import HTTPAdapter
 
-from _common import (
+from _core import (
     canonicalize_locator,
     compute_source_id,
     detect_prompt_injection,
     ensure_utf8_stdio,
     extract_domain,
-    load_profile,
     now_utc_iso,
     parse_date_utc,
     read_json,
@@ -913,7 +912,7 @@ def _save_fulltext_file(out_path: Path, item: dict[str, Any], result: dict[str, 
 
 
 def cmd_fetch(args: argparse.Namespace) -> int:
-    respect_robots = bool(args.respect_robots or (load_profile().get("fetcher") or {}).get("respect_robots", False))
+    respect_robots = bool(getattr(args, "respect_robots", False))
     if args.url:
         res = fetch_single_url(
             args.url, timeout=args.timeout, allow_jina=not args.no_jina, use_crawl4ai=args.use_crawl4ai,

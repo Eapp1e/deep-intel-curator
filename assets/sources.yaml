@@ -1,0 +1,137 @@
+version: "1.0"
+description: Unified source authority tiers, universal 7-factor source matrix, optional domain accelerator pack, and curated bilingual RSS seeds.
+
+tiers:
+  tier_s: [
+    arxiv.org, openreview.net, nature.com, science.org, cell.com, ieee.org, acm.org,
+    semanticscholar.org, pubmed.ncbi.nlm.nih.gov, aclanthology.org, neurips.cc, icml.cc, github.com,
+    huggingface.co, paperswithcode.com, openai.com, anthropic.com, deepmind.google, ai.google.dev,
+    research.google, ai.meta.com, metr.org, engineering.fb.com, docs.python.org,
+    developer.mozilla.org, kubernetes.io, datatracker.ietf.org, w3.org, sec.gov, federalreserve.gov,
+    who.int, nist.gov, cloudflare.com, martinfowler.com, tech.meituan.com, lilianweng.github.io,
+    krebsonsecurity.com
+  ]
+  tier_a: [
+    reuters.com, apnews.com, ft.com, bloomberg.com, economist.com, wsj.com, bbc.com, bbc.co.uk,
+    theguardian.com, nytimes.com, arstechnica.com, technologyreview.com, spectrum.ieee.org,
+    quantamagazine.org, stratechery.com, semianalysis.com, simonwillison.net, interconnects.ai,
+    latent.space, pragmaticengineer.com, lobste.rs, lwn.net, stackoverflow.blog, netflixtechblog.com,
+    aws.amazon.com, cloud.google.com, learn.microsoft.com, caixin.com, thepaper.cn, infoq.cn,
+    infoq.com, sspai.com, ruanyifeng.com, coolshell.cn, tldr.tech, paulgraham.com,
+    news.ycombinator.com, linux.do, v2ex.com
+  ]
+  tier_b: [
+    reddit.com, zhihu.com, xiaohongshu.com, juejin.cn, mp.weixin.qq.com, bilibili.com,
+    producthunt.com, oschina.net, segmentfault.com, dev.to, stackoverflow.com, techcrunch.com,
+    theverge.com, wired.com, 36kr.com, wallstreetcn.com, jiemian.com, huxiu.com, jiqizhixin.com,
+    qbitai.com, substack.com, medium.com, x.com, twitter.com, youtube.com, wikipedia.org
+  ]
+  tier_c: [blogspot.com, wordpress.com, wixsite.com]
+  blacklist: [
+    baijiahao.baidu.com, sohu.com, 163.com, toutiao.com, csdn.net, jianshu.com, prnewswire.com,
+    businesswire.com, globenewswire.com, einpresswire.com, softonic.com, content-farm.example
+  ]
+
+factor_weights: {authority: 0.22, comprehensiveness: 0.16, discussion_volume: 0.14, info_volume: 0.10, signal_to_noise: 0.16, timeliness: 0.10, verifiability: 0.12}
+
+intent_factor_weights:
+  general: {authority: 0.22, comprehensiveness: 0.16, discussion_volume: 0.14, info_volume: 0.10, signal_to_noise: 0.16, timeliness: 0.10, verifiability: 0.12}
+  projects_tools: {authority: 0.18, comprehensiveness: 0.17, discussion_volume: 0.18, info_volume: 0.11, signal_to_noise: 0.13, timeliness: 0.08, verifiability: 0.15}
+  research_papers: {authority: 0.28, comprehensiveness: 0.16, discussion_volume: 0.06, info_volume: 0.08, signal_to_noise: 0.18, timeliness: 0.06, verifiability: 0.18}
+  industry_news: {authority: 0.18, comprehensiveness: 0.14, discussion_volume: 0.15, info_volume: 0.15, signal_to_noise: 0.12, timeliness: 0.18, verifiability: 0.08}
+  product_experience: {authority: 0.10, comprehensiveness: 0.17, discussion_volume: 0.24, info_volume: 0.14, signal_to_noise: 0.15, timeliness: 0.12, verifiability: 0.08}
+
+universal:
+  platforms:
+    reuters.com: {name: Reuters, archetype: deep_editorial, lang: en, access: site_search, authority: 9.2, comprehensiveness: 8.8, discussion_volume: 6.5, info_volume: 9.4, signal_to_noise: 8.8, timeliness: 9.6, verifiability: 8.6, best_for: [industry_news, general]}
+    ft.com: {name: Financial Times, archetype: deep_editorial, lang: en, access: site_search, authority: 9.2, comprehensiveness: 8.6, discussion_volume: 6.8, info_volume: 8.4, signal_to_noise: 9.0, timeliness: 9.0, verifiability: 8.6, best_for: [industry_news, general]}
+    caixin.com: {name: 财新 (Caixin), archetype: deep_editorial, lang: zh, access: site_search, authority: 8.8, comprehensiveness: 8.4, discussion_volume: 6.8, info_volume: 8.4, signal_to_noise: 8.8, timeliness: 8.6, verifiability: 8.4, best_for: [industry_news, general]}
+    thepaper.cn: {name: 澎湃新闻, archetype: deep_editorial, lang: zh, access: site_search, authority: 8.0, comprehensiveness: 8.2, discussion_volume: 7.4, info_volume: 8.8, signal_to_noise: 7.8, timeliness: 9.0, verifiability: 7.8, best_for: [industry_news, general]}
+    wikipedia.org: {name: Wikipedia, archetype: structured_data_artifacts, lang: both, access: site_search, authority: 7.6, comprehensiveness: 9.4, discussion_volume: 5.0, info_volume: 9.8, signal_to_noise: 8.2, timeliness: 7.0, verifiability: 8.6, best_for: [general, research_papers]}
+    zhihu.com: {name: 知乎 (Zhihu), archetype: community_practitioner, lang: zh, access: site_search, authority: 7.5, comprehensiveness: 9.2, discussion_volume: 9.5, info_volume: 9.6, signal_to_noise: 6.6, timeliness: 8.4, verifiability: 7.0, best_for: [product_experience, projects_tools, research_papers, industry_news, general]}
+    xiaohongshu.com: {name: 小红书 (Xiaohongshu), archetype: community_practitioner, lang: zh, access: site_search, authority: 6.2, comprehensiveness: 8.2, discussion_volume: 9.6, info_volume: 10.0, signal_to_noise: 5.8, timeliness: 9.5, verifiability: 5.6, best_for: [product_experience, industry_news]}
+    bilibili.com: {name: 哔哩哔哩 (Bilibili), archetype: community_practitioner, lang: zh, access: site_search, authority: 7.0, comprehensiveness: 8.4, discussion_volume: 9.2, info_volume: 9.4, signal_to_noise: 6.8, timeliness: 8.6, verifiability: 7.2, best_for: [product_experience, projects_tools, research_papers]}
+    mp.weixin.qq.com: {name: 微信公众号, archetype: deep_editorial, lang: zh, access: site_search, authority: 7.4, comprehensiveness: 8.6, discussion_volume: 7.2, info_volume: 9.6, signal_to_noise: 6.6, timeliness: 8.8, verifiability: 6.8, best_for: [industry_news, general, product_experience]}
+    reddit.com: {name: Reddit, archetype: community_practitioner, lang: en, access: site_search, authority: 7.4, comprehensiveness: 9.2, discussion_volume: 9.6, info_volume: 9.6, signal_to_noise: 7.0, timeliness: 9.4, verifiability: 7.2, best_for: [product_experience, projects_tools, industry_news, general]}
+  intent_bundles:
+    general: {channel_a: [openalex, rss], channel_b_sites: {en: ['site:reuters.com OR site:ft.com', 'site:reddit.com'], zh: ['site:zhihu.com', 'site:xiaohongshu.com', 'site:caixin.com OR site:mp.weixin.qq.com']}}
+    projects_tools: {channel_a: [rss], channel_b_sites: {en: ['site:reddit.com'], zh: ['site:zhihu.com', 'site:xiaohongshu.com', 'site:bilibili.com']}}
+    research_papers: {channel_a: [openalex, rss], channel_b_sites: {en: ['site:doi.org OR site:scholar.google.com OR site:nature.com OR site:science.org'], zh: ['site:zhihu.com', 'site:mp.weixin.qq.com']}}
+    industry_news: {channel_a: [rss], channel_b_sites: {en: ['site:reuters.com OR site:ft.com', 'site:reddit.com'], zh: ['site:caixin.com OR site:thepaper.cn', 'site:zhihu.com', 'site:xiaohongshu.com']}}
+    product_experience: {channel_a: [rss], channel_b_sites: {en: ['site:reddit.com'], zh: ['site:xiaohongshu.com', 'site:zhihu.com', 'site:bilibili.com']}}
+
+domain_packs:
+  tech_ai_coding:
+    name: AI, Technology, Academic Research & Software Engineering
+    match_keywords:
+      strong_en: [ai, llm, llms, generative ai, ai agent, machine learning, deep learning, neural network, transformer, arxiv, github, huggingface, hugging face, open source, open-source, coding, programming, developer, software engineering, compiler, rust, python, typescript, javascript, golang, kubernetes, docker, cybersecurity, semiconductor, gpu, mcp, rag, vllm, pytorch, react, nextjs, linux, devops, database]
+      strong_zh: [人工智能, 大模型, 智能体, 机器学习, 深度学习, 开源, 编程, 代码, 程序员, 开发者, 软件工程, 技术架构, 算法, 算力, 芯片, 数据库, 云计算, 前端, 后端, 具身智能, 推理引擎, 基准测试, 网络安全]
+      weak_en: [agent, agents, benchmark, cloud, software, distributed, robotics, inference, multimodal, framework, api, sdk, cli]
+      weak_zh: [架构, 论文, 学术, 框架, 插件, 工作流, 机器人, 科技, 评测]
+      exclude_phrases: [ai-free, non-ai, social security, securities, business model, fashion model, model y, model 3, model s, model x, regulatory framework, legal framework, policy framework, clinical paper, clinical trial, paper packaging, 建筑架构, 组织架构, 商业模式]
+    platforms:
+      github.com: {name: GitHub, archetype: structured_data_artifacts, lang: both, access: api_keyless, authority: 9.2, comprehensiveness: 9.6, discussion_volume: 9.0, info_volume: 10.0, signal_to_noise: 7.8, timeliness: 9.2, verifiability: 9.8, best_for: [projects_tools, research_papers, industry_news]}
+      huggingface.co: {name: Hugging Face, archetype: structured_data_artifacts, lang: en, access: api_keyless, authority: 9.4, comprehensiveness: 9.2, discussion_volume: 8.2, info_volume: 9.5, signal_to_noise: 8.8, timeliness: 9.5, verifiability: 9.6, best_for: [research_papers, projects_tools, industry_news]}
+      paperswithcode.com: {name: Papers With Code, archetype: structured_data_artifacts, lang: en, access: site_search, authority: 9.0, comprehensiveness: 8.8, discussion_volume: 6.0, info_volume: 8.5, signal_to_noise: 9.0, timeliness: 7.8, verifiability: 9.6, best_for: [research_papers, projects_tools]}
+      producthunt.com: {name: Product Hunt, archetype: structured_data_artifacts, lang: en, access: site_search, authority: 6.8, comprehensiveness: 7.8, discussion_volume: 8.2, info_volume: 9.0, signal_to_noise: 6.2, timeliness: 9.2, verifiability: 6.5, best_for: [projects_tools, product_experience, industry_news]}
+      arxiv.org: {name: arXiv, archetype: primary_authoritative, lang: en, access: api_keyless, authority: 9.5, comprehensiveness: 9.6, discussion_volume: 4.5, info_volume: 10.0, signal_to_noise: 8.4, timeliness: 9.4, verifiability: 9.6, best_for: [research_papers]}
+      openreview.net: {name: OpenReview, archetype: primary_authoritative, lang: en, access: site_search, authority: 9.6, comprehensiveness: 8.6, discussion_volume: 8.4, info_volume: 8.0, signal_to_noise: 9.2, timeliness: 7.8, verifiability: 9.8, best_for: [research_papers]}
+      semanticscholar.org: {name: Semantic Scholar, archetype: primary_authoritative, lang: en, access: site_search, authority: 9.2, comprehensiveness: 9.4, discussion_volume: 4.0, info_volume: 9.8, signal_to_noise: 8.8, timeliness: 8.0, verifiability: 9.5, best_for: [research_papers]}
+      openai.com: {name: OpenAI Official, archetype: primary_authoritative, lang: en, access: rss, authority: 9.5, comprehensiveness: 8.0, discussion_volume: 5.5, info_volume: 7.5, signal_to_noise: 8.8, timeliness: 9.0, verifiability: 8.8, best_for: [industry_news, research_papers]}
+      deepmind.google: {name: Google DeepMind, archetype: primary_authoritative, lang: en, access: rss, authority: 9.6, comprehensiveness: 8.5, discussion_volume: 5.5, info_volume: 7.5, signal_to_noise: 9.4, timeliness: 8.6, verifiability: 9.4, best_for: [research_papers, industry_news]}
+      anthropic.com: {name: Anthropic, archetype: primary_authoritative, lang: en, access: site_search, authority: 9.5, comprehensiveness: 8.2, discussion_volume: 5.8, info_volume: 7.2, signal_to_noise: 9.4, timeliness: 8.6, verifiability: 9.2, best_for: [research_papers, industry_news, projects_tools]}
+      ai.meta.com: {name: Meta AI Research, archetype: primary_authoritative, lang: en, access: site_search, authority: 9.3, comprehensiveness: 8.2, discussion_volume: 5.5, info_volume: 7.4, signal_to_noise: 9.0, timeliness: 8.4, verifiability: 9.2, best_for: [research_papers, projects_tools]}
+      linux.do: {name: LINUX DO, archetype: community_practitioner, lang: zh, access: site_search, authority: 7.6, comprehensiveness: 8.8, discussion_volume: 9.6, info_volume: 9.5, signal_to_noise: 8.0, timeliness: 9.6, verifiability: 7.8, best_for: [projects_tools, industry_news, product_experience]}
+      v2ex.com: {name: V2EX, archetype: community_practitioner, lang: zh, access: api_keyless, authority: 7.6, comprehensiveness: 8.2, discussion_volume: 9.0, info_volume: 8.6, signal_to_noise: 7.6, timeliness: 8.8, verifiability: 7.5, best_for: [projects_tools, industry_news, product_experience]}
+      juejin.cn: {name: 稀土掘金, archetype: community_practitioner, lang: zh, access: api_keyless, authority: 7.0, comprehensiveness: 8.0, discussion_volume: 7.8, info_volume: 8.8, signal_to_noise: 6.9, timeliness: 8.0, verifiability: 7.2, best_for: [projects_tools, industry_news]}
+      news.ycombinator.com: {name: Hacker News, archetype: community_practitioner, lang: en, access: api_keyless, authority: 8.6, comprehensiveness: 8.6, discussion_volume: 9.5, info_volume: 9.0, signal_to_noise: 8.6, timeliness: 9.4, verifiability: 8.4, best_for: [projects_tools, industry_news, research_papers, product_experience]}
+      lobste.rs: {name: Lobsters, archetype: community_practitioner, lang: en, access: rss, authority: 8.6, comprehensiveness: 7.5, discussion_volume: 7.4, info_volume: 7.0, signal_to_noise: 9.2, timeliness: 8.4, verifiability: 8.6, best_for: [projects_tools]}
+      stackoverflow.com: {name: Stack Overflow, archetype: community_practitioner, lang: en, access: site_search, authority: 8.4, comprehensiveness: 9.0, discussion_volume: 8.0, info_volume: 9.4, signal_to_noise: 8.4, timeliness: 6.0, verifiability: 9.0, best_for: [projects_tools]}
+      x.com: {name: X (Twitter), archetype: community_practitioner, lang: both, access: site_search, authority: 6.8, comprehensiveness: 8.0, discussion_volume: 9.8, info_volume: 10.0, signal_to_noise: 5.5, timeliness: 10.0, verifiability: 6.2, best_for: [industry_news, research_papers, product_experience]}
+      simonwillison.net: {name: Simon Willison, archetype: deep_editorial, lang: en, access: rss, authority: 9.0, comprehensiveness: 8.6, discussion_volume: 6.8, info_volume: 8.6, signal_to_noise: 9.5, timeliness: 9.0, verifiability: 9.4, best_for: [projects_tools, industry_news]}
+      interconnects.ai: {name: Interconnects AI, archetype: deep_editorial, lang: en, access: rss, authority: 9.0, comprehensiveness: 8.6, discussion_volume: 7.4, info_volume: 7.6, signal_to_noise: 9.4, timeliness: 8.2, verifiability: 9.0, best_for: [research_papers, industry_news]}
+      importai.substack.com: {name: Import AI, archetype: deep_editorial, lang: en, access: rss, authority: 9.0, comprehensiveness: 8.5, discussion_volume: 6.8, info_volume: 7.6, signal_to_noise: 9.4, timeliness: 8.0, verifiability: 9.0, best_for: [research_papers, industry_news]}
+      lilianweng.github.io: {name: Lil'Log, archetype: deep_editorial, lang: en, access: rss, authority: 9.5, comprehensiveness: 9.2, discussion_volume: 6.2, info_volume: 6.0, signal_to_noise: 9.8, timeliness: 5.5, verifiability: 9.6, best_for: [research_papers]}
+      semianalysis.com: {name: SemiAnalysis, archetype: deep_editorial, lang: en, access: site_search, authority: 9.2, comprehensiveness: 9.0, discussion_volume: 7.8, info_volume: 7.2, signal_to_noise: 9.2, timeliness: 8.2, verifiability: 9.0, best_for: [industry_news, research_papers]}
+      latent.space: {name: Latent Space, archetype: deep_editorial, lang: en, access: rss, authority: 8.6, comprehensiveness: 8.5, discussion_volume: 7.6, info_volume: 7.8, signal_to_noise: 8.8, timeliness: 8.4, verifiability: 8.4, best_for: [projects_tools, industry_news]}
+      arstechnica.com: {name: Ars Technica, archetype: deep_editorial, lang: en, access: rss, authority: 8.8, comprehensiveness: 8.5, discussion_volume: 7.8, info_volume: 8.6, signal_to_noise: 8.8, timeliness: 8.8, verifiability: 8.6, best_for: [industry_news, projects_tools]}
+      technologyreview.com: {name: MIT Technology Review, archetype: deep_editorial, lang: en, access: rss, authority: 9.0, comprehensiveness: 8.4, discussion_volume: 6.8, info_volume: 8.0, signal_to_noise: 9.0, timeliness: 8.0, verifiability: 8.6, best_for: [industry_news, research_papers]}
+      infoq.cn: {name: InfoQ 中文, archetype: deep_editorial, lang: zh, access: rss, authority: 8.0, comprehensiveness: 8.4, discussion_volume: 6.8, info_volume: 8.4, signal_to_noise: 8.0, timeliness: 8.0, verifiability: 8.0, best_for: [projects_tools, industry_news]}
+      sspai.com: {name: 少数派, archetype: deep_editorial, lang: zh, access: rss, authority: 7.6, comprehensiveness: 7.6, discussion_volume: 7.4, info_volume: 8.0, signal_to_noise: 8.6, timeliness: 7.8, verifiability: 7.8, best_for: [product_experience, projects_tools]}
+      jiqizhixin.com: {name: 机器之心, archetype: deep_editorial, lang: zh, access: site_search, authority: 7.8, comprehensiveness: 8.6, discussion_volume: 7.4, info_volume: 9.0, signal_to_noise: 7.5, timeliness: 9.0, verifiability: 7.6, best_for: [industry_news, research_papers]}
+    intent_bundles:
+      general: {channel_a: [hackernews, arxiv, hf_papers, github, v2ex, juejin, rss], channel_b_sites: {en: ['site:github.com', 'site:reddit.com', 'site:news.ycombinator.com', 'site:openreview.net'], zh: ['site:linux.do', 'site:v2ex.com', 'site:zhihu.com', 'site:xiaohongshu.com']}}
+      projects_tools: {channel_a: [github, hackernews, v2ex, juejin, hf_papers, rss], channel_b_sites: {en: ['site:github.com', 'site:news.ycombinator.com', 'site:reddit.com/r/LocalLLaMA OR site:reddit.com/r/programming'], zh: ['site:linux.do', 'site:v2ex.com', 'site:zhihu.com', 'site:xiaohongshu.com']}}
+      research_papers: {channel_a: [arxiv, hf_papers, github, hackernews, rss], channel_b_sites: {en: ['site:arxiv.org', 'site:openreview.net', 'site:huggingface.co/papers', 'site:paperswithcode.com'], zh: ['site:zhihu.com', 'site:linux.do', 'site:jiqizhixin.com', 'site:bilibili.com']}}
+      industry_news: {channel_a: [hackernews, hf_papers, github, v2ex, juejin, rss], channel_b_sites: {en: ['site:news.ycombinator.com', 'site:reuters.com OR site:arstechnica.com', 'site:reddit.com'], zh: ['site:linux.do', 'site:zhihu.com', 'site:xiaohongshu.com', 'site:v2ex.com']}}
+      product_experience: {channel_a: [v2ex, juejin, hackernews, rss], channel_b_sites: {en: ['site:reddit.com', 'site:news.ycombinator.com', 'site:github.com'], zh: ['site:xiaohongshu.com', 'site:zhihu.com', 'site:linux.do', 'site:v2ex.com', 'site:sspai.com']}}
+
+rss_feeds:
+  - {name: OpenAI News, url: 'https://openai.com/news/', feed_url: 'https://openai.com/news/rss.xml', category: ai, lang: en, tier: S}
+  - {name: Google DeepMind Blog, url: 'https://deepmind.google/discover/blog/', feed_url: 'https://deepmind.google/blog/rss.xml', category: ai, lang: en, tier: S}
+  - {name: Hugging Face Blog, url: 'https://huggingface.co/blog', feed_url: 'https://huggingface.co/blog/feed.xml', category: ai, lang: en, tier: S}
+  - {name: Simon Willison, url: 'https://simonwillison.net/', feed_url: 'https://simonwillison.net/atom/everything/', category: ai, lang: en, tier: A}
+  - {name: Lil'Log, url: 'https://lilianweng.github.io/', feed_url: 'https://lilianweng.github.io/index.xml', category: ai, lang: en, tier: S}
+  - {name: Interconnects AI, url: 'https://www.interconnects.ai/', feed_url: 'https://www.interconnects.ai/feed', category: ai, lang: en, tier: A}
+  - {name: Latent Space, url: 'https://www.latent.space/', feed_url: 'https://www.latent.space/feed', category: ai, lang: en, tier: A}
+  - {name: Import AI, url: 'https://importai.substack.com/', feed_url: 'https://importai.substack.com/feed', category: ai, lang: en, tier: A}
+  - {name: Martin Fowler, url: 'https://martinfowler.com/', feed_url: 'https://martinfowler.com/feed.atom', category: engineering, lang: en, tier: S}
+  - {name: Cloudflare Blog, url: 'https://blog.cloudflare.com/', feed_url: 'https://blog.cloudflare.com/rss/', category: engineering, lang: en, tier: S}
+  - {name: Engineering at Meta, url: 'https://engineering.fb.com/', feed_url: 'https://engineering.fb.com/feed/', category: engineering, lang: en, tier: S}
+  - {name: AWS Architecture Blog, url: 'https://aws.amazon.com/blogs/architecture/', feed_url: 'https://aws.amazon.com/blogs/architecture/feed/', category: engineering, lang: en, tier: S}
+  - {name: The GitHub Blog, url: 'https://github.blog/', feed_url: 'https://github.blog/feed/', category: engineering, lang: en, tier: S}
+  - {name: Lobsters, url: 'https://lobste.rs/', feed_url: 'https://lobste.rs/rss', category: engineering, lang: en, tier: A}
+  - {name: 美团技术团队, url: 'https://tech.meituan.com/', feed_url: 'https://tech.meituan.com/feed/', category: engineering, lang: zh, tier: S}
+  - {name: 阮一峰的网络日志, url: 'https://www.ruanyifeng.com/blog/', feed_url: 'https://www.ruanyifeng.com/blog/atom.xml', category: tech, lang: zh, tier: A}
+  - {name: InfoQ 中文, url: 'https://www.infoq.cn/', feed_url: 'https://www.infoq.cn/feed.xml', category: engineering, lang: zh, tier: A}
+  - {name: 少数派 (sspai), url: 'https://sspai.com/', feed_url: 'https://sspai.com/feed', category: tech, lang: zh, tier: A}
+  - {name: Ars Technica, url: 'https://arstechnica.com/', feed_url: 'https://feeds.arstechnica.com/arstechnica/index', category: tech, lang: en, tier: A}
+  - {name: MIT Technology Review, url: 'https://www.technologyreview.com/', feed_url: 'https://www.technologyreview.com/feed/', category: tech, lang: en, tier: A}
+  - {name: Stratechery, url: 'https://stratechery.com/', feed_url: 'https://stratechery.com/feed/', category: business, lang: en, tier: A}
+  - {name: BBC News World, url: 'https://www.bbc.com/news/world', feed_url: 'https://feeds.bbci.co.uk/news/world/rss.xml', category: news, lang: en, tier: A}
+  - {name: BBC 中文, url: 'https://www.bbc.com/zhongwen/simp', feed_url: 'https://feeds.bbci.co.uk/zhongwen/simp/rss.xml', category: news, lang: zh, tier: A}
+  - {name: The Guardian World, url: 'https://www.theguardian.com/world', feed_url: 'https://www.theguardian.com/world/rss', category: news, lang: en, tier: A}
+  - {name: The Economist Finance, url: 'https://www.economist.com/finance-and-economics', feed_url: 'https://www.economist.com/finance-and-economics/rss.xml', category: business, lang: en, tier: A}
+  - {name: ScienceDaily Health, url: 'https://www.sciencedaily.com/news/health_medicine/', feed_url: 'https://www.sciencedaily.com/rss/health_medicine.xml', category: science, lang: en, tier: A}
+  - {name: Krebs on Security, url: 'https://krebsonsecurity.com/', feed_url: 'https://krebsonsecurity.com/feed/', category: security, lang: en, tier: S}
+  - {name: Nature News, url: 'https://www.nature.com/news', feed_url: 'https://www.nature.com/nature.rss', category: academic, lang: en, tier: S}

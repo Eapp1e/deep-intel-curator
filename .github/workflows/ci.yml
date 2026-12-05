@@ -29,7 +29,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
-      - name: Validate Skill contract, assets & YAML configs
+      - name: Validate Skill contract, assets & config
         shell: bash
         run: |
           python - << 'PYEOF'
@@ -40,14 +40,14 @@ jobs:
           meta = yaml.safe_load(m.group(1))
           assert meta.get("name") == "deep-intel-curator", "Invalid skill name"
           assert len(str(meta.get("description", ""))) >= 40, "Description too short"
-          assert len(sk.splitlines()) < 500, "SKILL.md exceeds 500-line progressive-disclosure budget"
+          assert len(sk.splitlines()) < 300, "SKILL.md exceeds lean progressive-disclosure budget"
           for ref in re.findall(r"\(\./(references/[^)]+)\)", sk):
               assert pathlib.Path(ref).exists(), f"Broken SKILL.md reference: {ref}"
-          for asset in ("assets/icon.svg", "assets/report.css", "assets/report.js"):
+          for asset in ("assets/icon.svg", "assets/report.css", "assets/report.js", "assets/sources.yaml"):
               assert pathlib.Path(asset).stat().st_size > 0, f"Missing asset: {asset}"
-          yamls = sorted(pathlib.Path("resources").rglob("*.yaml"))
-          assert yamls and all(isinstance(yaml.safe_load(p.read_text(encoding="utf-8")), dict) for p in yamls)
-          print(f"Skill contract, 3 assets, and {len(yamls)} YAML configs verified.")
+          cfg = yaml.safe_load(pathlib.Path("assets/sources.yaml").read_text(encoding="utf-8"))
+          assert isinstance(cfg, dict) and "tiers" in cfg and "universal" in cfg and "domain_packs" in cfg
+          print("Skill contract, web assets, and unified assets/sources.yaml verified.")
           PYEOF
 
       - name: Run pytest suite

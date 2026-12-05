@@ -19,3 +19,15 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Third-Party Attributions
+
+deep-intel-curator adapts algorithms and agent-skill design patterns from:
+- mvanhorn/last30days-skill (MIT): RRF (K=60), CJK near-duplicate clustering, log1p scaling, keyless collectors
+- D4Vinci/Scrapling (BSD-3-Clause, Copyright (c) 2024 Karim shoair): per-domain AutoThrottle, Retry-After backoff, adaptive main-content fingerprinting, blocked-page diagnostics, robots.txt compliance, HTML cache replay, LinkExtractor/sitemap patterns
+- bytedance/deer-flow (MIT): multi-phase research methodology and subagent isolation
+- affaan-m/ECC (MIT): untrusted-source prompt-injection defense guardrails
+- obra/superpowers (MIT): verification-before-completion gates and progressive disclosure
+- assafelovic/gpt-researcher (Apache-2.0) & LearningCircuit/local-deep-research (MIT): planner-executor-publisher separation
