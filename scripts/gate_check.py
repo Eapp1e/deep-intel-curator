@@ -18,7 +18,9 @@ from _common import (
     normalize_archetype,
     read_json,
     read_jsonl,
+    run_state_dir,
     write_json,
+    write_run_readme,
 )
 from scorer import infer_source_archetype, root_domain_of
 
@@ -55,13 +57,14 @@ def _load_matrix_platforms(run_dir: Path, manifest: dict[str, Any]) -> tuple[str
 
 
 def check_breadth(run_dir: Path) -> tuple[int, dict[str, Any]]:
-    manifest = read_json(run_dir / "run_manifest.json")
+    state = run_state_dir(run_dir)
+    manifest = read_json(state / "run_manifest.json")
     if not manifest:
         raise SystemExit(f"ERROR: run_manifest.json not found in {run_dir}")
     mode = manifest["mode"]
     cfg = {**MODE_CONFIGS.get(mode, MODE_CONFIGS["deep-dive"]), **(manifest.get("thresholds") or {})}
-    qmatrix = read_json(run_dir / "query_matrix.json", {"queries": []}) or {"queries": []}
-    raw_items, scored = read_jsonl(run_dir / "raw_items.jsonl"), read_jsonl(run_dir / "scored_candidates.jsonl")
+    qmatrix = read_json(state / "query_matrix.json", {"queries": []}) or {"queries": []}
+    raw_items, scored = read_jsonl(state / "raw_items.jsonl"), read_jsonl(state / "scored_candidates.jsonl")
     active_pack, platforms, discovered = _load_matrix_platforms(run_dir, manifest)
 
     planned_persp = {q.get("perspective") for q in (qmatrix.get("queries") or []) if q.get("perspective")}
@@ -124,7 +127,7 @@ def check_breadth(run_dir: Path) -> tuple[int, dict[str, Any]]:
     passed = not failures
     if passed:
         manifest["current_stage"] = "stage_2_breadth_passed"
-        write_json(run_dir / "run_manifest.json", manifest)
+        write_json(state / "run_manifest.json", manifest)
     return (0 if passed else 2), {
         "stage": "breadth", "mode": mode, "domain_pack": active_pack, "intent": manifest.get("intent", "general"), "passed": passed,
         "metrics": {"discovered_sources": len(discovered), "planned_queries": len(qmatrix.get("queries") or []), "raw_candidates": len(raw_items), "raw_root_domains": len(raw_roots), "raw_perspectives_covered": sorted(raw_persps), "raw_archetypes_covered": sorted(raw_arches), "zh_candidates": zh_cnt, "en_candidates": en_cnt, "selected_for_fetch": len(selected), "selected_archetypes_covered": sorted(sel_arches), "dominant_selected_root": max_root, "dominant_selected_share": max_share},
@@ -133,11 +136,12 @@ def check_breadth(run_dir: Path) -> tuple[int, dict[str, Any]]:
 
 
 def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tuple[int, dict[str, Any]]:
-    manifest = read_json(run_dir / "run_manifest.json")
+    state = run_state_dir(run_dir)
+    manifest = read_json(state / "run_manifest.json")
     if not manifest:
         raise SystemExit(f"ERROR: run_manifest.json not found in {run_dir}")
     cfg = manifest["thresholds"]
-    hops, cards = read_jsonl(run_dir / "hops.jsonl"), read_jsonl(run_dir / "evidence_cards.jsonl")
+    hops, cards = read_jsonl(state / "hops.jsonl"), read_jsonl(state / "evidence_cards.jsonl")
     valid = [c for c in cards if c.get("grade") != "DROP"]
     sa = [c for c in valid if c.get("grade") in {"S", "A"}]
     families = {c.get("source_family") or c.get("domain", "") for c in valid if c.get("domain")}
@@ -145,13 +149,13 @@ def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tup
     counter = [c for c in valid if c.get("source_role") == "counterevidence" or c.get("perspective") == "counterevidence"]
     persps = {c.get("perspective") for c in valid if c.get("perspective")}
 
-    fetch_meta = read_json(run_dir / "fetch_manifest.json", {}) or {}
+    fetch_meta = read_json(state / "fetch_manifest.json", {}) or {}
     unverified_ft, sa_ft_cnt = [], 0
     for c in sa:
         if not c.get("fulltext_read"):
             continue
         sid = str(c.get("source_id") or "")
-        ft_f = run_dir / "fulltexts" / f"{sid}.md"
+        ft_f = state / "fulltexts" / f"{sid}.md"
         if (sid and ft_f.exists() and ft_f.stat().st_size >= 150) or (isinstance(fetch_meta, dict) and (fetch_meta.get(sid) or {}).get("fetched_ok")) or c.get("fulltext_via_browser_or_local"):
             sa_ft_cnt += 1
         else:
@@ -206,10 +210,10 @@ def check_coverage(run_dir: Path, allow_override_after_max: bool = False) -> tup
     if override:
         manifest["coverage_override_used"] = True
         manifest["current_stage"] = "stage_4_coverage_overridden"
-        write_json(run_dir / "run_manifest.json", manifest)
+        write_json(state / "run_manifest.json", manifest)
     elif passed:
         manifest["current_stage"] = "stage_4_coverage_passed"
-        write_json(run_dir / "run_manifest.json", manifest)
+        write_json(state / "run_manifest.json", manifest)
 
     rep: dict[str, Any] = {
         "stage": "coverage", "mode": manifest["mode"], "passed": passed or override, "strict_passed": passed,
@@ -232,14 +236,15 @@ def _split_report_body_and_appendix(text: str) -> tuple[str, str]:
 
 
 def check_report(run_dir: Path, report_path: Path) -> tuple[int, dict[str, Any]]:
-    manifest = read_json(run_dir / "run_manifest.json")
+    state = run_state_dir(run_dir)
+    manifest = read_json(state / "run_manifest.json")
     if not manifest:
         raise SystemExit(f"ERROR: run_manifest.json not found in {run_dir}")
     if not report_path.exists():
         raise SystemExit(f"ERROR: Report file not found: {report_path}")
     text = report_path.read_text(encoding="utf-8")
     body_text, _ = _split_report_body_and_appendix(text)
-    cards = read_jsonl(run_dir / "evidence_cards.jsonl")
+    cards = read_jsonl(state / "evidence_cards.jsonl")
     valid = {c["evidence_id"]: c for c in cards if c.get("grade") != "DROP"}
     all_c = {c["evidence_id"]: c for c in cards}
 
@@ -287,7 +292,9 @@ def check_report(run_dir: Path, report_path: Path) -> tuple[int, dict[str, Any]]
         manifest["current_stage"] = "stage_5_report_verified"
     else:
         manifest["report_retries_completed"] = int(manifest.get("report_retries_completed", 0)) + 1
-    write_json(run_dir / "run_manifest.json", manifest)
+    write_json(state / "run_manifest.json", manifest)
+    if passed:
+        write_run_readme(run_dir)
     return (0 if passed else 1), {
         "stage": "report", "mode": mode, "report_path": str(report_path), "passed": passed,
         "cited_evidence_count": len(cited), "body_cited_evidence_count": len(body_cited),

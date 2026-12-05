@@ -2,7 +2,7 @@
 """Deterministic Research Ledger & Run State Manager.
 
 CLI subcommands: init, register-sources, plan, add-hop, ingest, add-evidence, status,
-export-bib, export-brief, export-ai, diff, list-runs, verify-integrity, next-batch.
+export-bib, export-brief, export-ai, diff, list-runs, verify-integrity, next-batch, finalize.
 """
 from __future__ import annotations
 
@@ -17,9 +17,12 @@ from typing import Any
 from _common import (
     ARCHETYPES,
     INTENTS,
+    INTERNAL_STATE_DIRS,
+    INTERNAL_STATE_FILES,
     MODE_CONFIGS,
     PERSPECTIVES,
     SOURCE_ROLES,
+    WORKSPACE_DIR_NAME,
     append_jsonl,
     canonicalize_locator,
     compute_source_id,
@@ -30,16 +33,19 @@ from _common import (
     extract_domain,
     extract_source_family,
     grade_from_score,
+    is_temp_input_file,
     load_json_input,
     load_profile,
     normalize_archetype,
     now_utc_iso,
     read_json,
     read_jsonl,
+    run_state_dir,
     slugify,
     today_iso,
     write_json,
     write_jsonl,
+    write_run_readme,
 )
 
 ensure_utf8_stdio()
@@ -49,14 +55,14 @@ BIB_STRIP_RE = re.compile(r"^(?:信息源评分排行榜与筛选透明表|信�
 
 
 def _load_manifest(run_dir: Path) -> dict[str, Any]:
-    path = run_dir / "run_manifest.json"
+    path = run_state_dir(run_dir) / "run_manifest.json"
     if not path.exists():
         raise SystemExit(f"ERROR: run_manifest.json not found in {run_dir}. Run `ledger.py init` first.")
     return read_json(path)
 
 
 def _save_manifest(run_dir: Path, manifest: dict[str, Any]) -> None:
-    write_json(run_dir / "run_manifest.json", manifest)
+    write_json(run_state_dir(run_dir) / "run_manifest.json", manifest)
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -69,7 +75,9 @@ def cmd_init(args: argparse.Namespace) -> int:
             raise SystemExit(f"ERROR: Run directory already exists and is non-empty: {run_dir} (use --force to reset)")
         shutil.rmtree(run_dir)
 
-    (run_dir / "fulltexts").mkdir(parents=True, exist_ok=True)
+    state = run_state_dir(run_dir, create=True)
+    (state / "fulltexts").mkdir(parents=True, exist_ok=True)
+    (state / "tmp").mkdir(parents=True, exist_ok=True)
     profile = load_profile(Path(args.profile)) if args.profile else load_profile()
     mode = args.mode or str(profile.get("default_mode") or "deep-dive")
     if mode not in MODE_CONFIGS:
@@ -80,24 +88,33 @@ def cmd_init(args: argparse.Namespace) -> int:
     mode_cfg = dict(MODE_CONFIGS[mode])
 
     manifest = {
-        "schema_version": "2.2.0", "run_id": run_name, "topic": args.topic, "mode": mode, "intent": args.intent,
+        "schema_version": "2.3.0", "layout": "workspace_v2", "state_dir": WORKSPACE_DIR_NAME,
+        "run_id": run_name, "topic": args.topic, "mode": mode, "intent": args.intent,
         "domain_pack": domain_pack, "discovered_sources_count": 0, "languages": langs, "anchor_date": anchor_date,
         "created_utc": now_utc_iso(), "current_stage": "stage_0_anchored", "delta_rounds_completed": 0,
         "report_retries_completed": 0, "coverage_override_used": False, "thresholds": mode_cfg,
         "artifacts": {
-            "discovered_sources": "discovered_sources.json", "query_matrix": "query_matrix.json", "hops": "hops.jsonl",
-            "raw_items": "raw_items.jsonl", "scored_candidates": "scored_candidates.jsonl", "dropped_items": "dropped_items.jsonl",
-            "fetch_manifest": "fetch_manifest.json", "evidence_cards": "evidence_cards.jsonl", "report": "report.md",
+            "readme": "README.md", "report": "report.md", "visual_report": "report_visual.html",
+            "discovered_sources": f"{WORKSPACE_DIR_NAME}/discovered_sources.json",
+            "query_matrix": f"{WORKSPACE_DIR_NAME}/query_matrix.json",
+            "hops": f"{WORKSPACE_DIR_NAME}/hops.jsonl",
+            "raw_items": f"{WORKSPACE_DIR_NAME}/raw_items.jsonl",
+            "scored_candidates": f"{WORKSPACE_DIR_NAME}/scored_candidates.jsonl",
+            "dropped_items": f"{WORKSPACE_DIR_NAME}/dropped_items.jsonl",
+            "fetch_manifest": f"{WORKSPACE_DIR_NAME}/fetch_manifest.json",
+            "evidence_cards": f"{WORKSPACE_DIR_NAME}/evidence_cards.jsonl",
         },
     }
     _save_manifest(run_dir, manifest)
-    write_json(run_dir / "discovered_sources.json", {"topic": args.topic, "domain_pack": domain_pack, "sources": []})
-    write_json(run_dir / "query_matrix.json", {"topic": args.topic, "anchor_date": anchor_date, "intent": args.intent, "domain_pack": domain_pack, "queries": []})
+    write_json(state / "discovered_sources.json", {"topic": args.topic, "domain_pack": domain_pack, "sources": []})
+    write_json(state / "query_matrix.json", {"topic": args.topic, "anchor_date": anchor_date, "intent": args.intent, "domain_pack": domain_pack, "queries": []})
     for fn in ("hops.jsonl", "raw_items.jsonl", "scored_candidates.jsonl", "dropped_items.jsonl", "evidence_cards.jsonl"):
-        (run_dir / fn).write_text("", encoding="utf-8")
+        (state / fn).write_text("", encoding="utf-8")
+    readme_path = write_run_readme(run_dir)
 
     print(json.dumps({
-        "status": "ok", "run_dir": str(run_dir), "anchor_date": anchor_date, "mode": mode, "intent": args.intent,
+        "status": "ok", "run_dir": str(run_dir), "workspace_dir": str(state), "tmp_dir": str(state / "tmp"),
+        "readme_path": str(readme_path), "anchor_date": anchor_date, "mode": mode, "intent": args.intent,
         "languages": langs, "domain_pack": domain_pack, "dynamic_source_discovery_required": (domain_pack == "universal"),
         "required_perspectives": mode_cfg["required_perspectives"], "min_raw_candidates": mode_cfg["min_raw_candidates"],
         "min_archetypes": mode_cfg["min_archetypes"], "min_independent_domains": mode_cfg["min_independent_domains"],
@@ -108,9 +125,11 @@ def cmd_init(args: argparse.Namespace) -> int:
 def cmd_register_sources(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve()
     manifest = _load_manifest(run_dir)
-    disc_path = run_dir / "discovered_sources.json"
-    current = read_json(disc_path, {"topic": manifest["topic"], "domain_pack": manifest.get("domain_pack", "universal"), "sources": []}) or {}
-    existing = {str(s.get("domain", "")).lower(): s for s in (current.get("sources") or []) if s.get("domain")}
+    disc_path = run_state_dir(run_dir) / "discovered_sources.json"
+    current = read_json(disc_path, {"topic": manifest["topic"], "domain_pack": manifest.get("domain_pack", "universal"), "sources": []})
+    if not isinstance(current, dict):
+        current = {}
+    existing = {str(s.get("domain", "")).lower(): s for s in (current.get("sources") or []) if isinstance(s, dict) and s.get("domain")}
 
     payload = load_json_input(args)
     rows = payload["sources"] if isinstance(payload, dict) and "sources" in payload else (payload if isinstance(payload, list) else [payload])
@@ -190,7 +209,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
         print(json.dumps({"status": "rejected", "error": "Query matrix missing required orthogonal perspectives for this mode.", "missing_perspectives": missing, "covered_perspectives": sorted(covered)}, ensure_ascii=False, indent=2), file=sys.stderr)
         return 2
 
-    write_json(run_dir / "query_matrix.json", {"topic": manifest["topic"], "anchor_date": manifest["anchor_date"], "updated_utc": now_utc_iso(), "covered_perspectives": sorted(covered), "languages_covered": sorted(langs), "queries": normalized})
+    state = run_state_dir(run_dir)
+    write_json(state / "query_matrix.json", {"topic": manifest["topic"], "anchor_date": manifest["anchor_date"], "updated_utc": now_utc_iso(), "covered_perspectives": sorted(covered), "languages_covered": sorted(langs), "queries": normalized})
     manifest["current_stage"] = "stage_1_planned"
     _save_manifest(run_dir, manifest)
     print(json.dumps({"status": "ok", "query_count": len(normalized), "covered_perspectives": sorted(covered), "languages_covered": sorted(langs), "warnings": [f"Missing perspectives: {missing}"] if missing else []}, ensure_ascii=False, indent=2))
@@ -199,8 +219,9 @@ def cmd_plan(args: argparse.Namespace) -> int:
 
 def cmd_add_hop(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve()
+    state = run_state_dir(run_dir)
     manifest = _load_manifest(run_dir)
-    hops = read_jsonl(run_dir / "hops.jsonl")
+    hops = read_jsonl(state / "hops.jsonl")
     hop_num = args.hop if args.hop is not None else (len(hops) + 1)
     existing_nums = {int(h.get("hop", -1)) for h in hops}
     if hop_num in existing_nums:
@@ -208,7 +229,7 @@ def cmd_add_hop(args: argparse.Namespace) -> int:
     if args.parent_hop is not None and (args.parent_hop == hop_num or args.parent_hop not in existing_nums):
         raise SystemExit(f"ERROR: invalid parent_hop {args.parent_hop}.")
 
-    append_jsonl(run_dir / "hops.jsonl", {
+    append_jsonl(state / "hops.jsonl", {
         "hop": hop_num, "timestamp_utc": now_utc_iso(), "parent_hop": args.parent_hop, "hop_type": args.hop_type,
         "perspective": args.perspective, "channel": args.channel, "query": args.query,
         "hits_count": args.hits_count, "summary": args.summary or "", "status": args.status,
@@ -248,7 +269,7 @@ def _normalize_raw_item(raw: dict[str, Any], default_channel: str, default_persp
 def cmd_ingest(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve()
     manifest = _load_manifest(run_dir)
-    raw_path = run_dir / "raw_items.jsonl"
+    raw_path = run_state_dir(run_dir) / "raw_items.jsonl"
     parsed = load_json_input(args, allow_jsonl=True)
     incoming = parsed.get("items", [parsed]) if isinstance(parsed, dict) else parsed
     if not incoming:
@@ -307,14 +328,15 @@ def _clamp_score(val: Any, hi: float, name: str) -> float:
 
 def cmd_add_evidence(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve()
+    state = run_state_dir(run_dir)
     manifest = _load_manifest(run_dir)
     payload = load_json_input(args)
     items = payload if isinstance(payload, list) else [payload]
 
-    scored_rows = {r["source_id"]: r for r in read_jsonl(run_dir / "scored_candidates.jsonl")}
-    raw_rows = {r["source_id"]: r for r in read_jsonl(run_dir / "raw_items.jsonl")}
-    fetch_meta = read_json(run_dir / "fetch_manifest.json", {}) or {}
-    cards = read_jsonl(run_dir / "evidence_cards.jsonl")
+    scored_rows = {r["source_id"]: r for r in read_jsonl(state / "scored_candidates.jsonl")}
+    raw_rows = {r["source_id"]: r for r in read_jsonl(state / "raw_items.jsonl")}
+    fetch_meta = read_json(state / "fetch_manifest.json", {}) or {}
+    cards = read_jsonl(state / "evidence_cards.jsonl")
     cards_by_sid = {c["source_id"]: idx for idx, c in enumerate(cards)}
     max_eid = max((int(m.group(1)) for c in cards if (m := re.fullmatch(r"E(\d+)", str(c.get("evidence_id", ""))))), default=0)
 
@@ -335,7 +357,7 @@ def cmd_add_evidence(args: argparse.Namespace) -> int:
         if persp not in PERSPECTIVES:
             raise SystemExit(f"ERROR: Invalid perspective '{persp}'. Valid: {PERSPECTIVES}")
 
-        ft_path = run_dir / "fulltexts" / f"{sid}.md"
+        ft_path = state / "fulltexts" / f"{sid}.md"
         ft_exists = ft_path.exists() and ft_path.stat().st_size >= 150
         via_browser = bool(item.get("fulltext_via_browser_or_local"))
         ft_read = bool(item.get("fulltext_read", ft_exists))
@@ -386,7 +408,7 @@ def cmd_add_evidence(args: argparse.Namespace) -> int:
             cards.append(card)
         recorded.append({"evidence_id": eid, "source_id": sid, "total_score": tot_sc, "grade": grade})
 
-    write_jsonl(run_dir / "evidence_cards.jsonl", cards)
+    write_jsonl(state / "evidence_cards.jsonl", cards)
     manifest["current_stage"] = "stage_3b_evidence_graded"
     _save_manifest(run_dir, manifest)
     print(json.dumps({"status": "ok", "recorded": recorded, "total_evidence_cards": len(cards), "warnings": warnings}, ensure_ascii=False, indent=2))
@@ -395,9 +417,10 @@ def cmd_add_evidence(args: argparse.Namespace) -> int:
 
 def cmd_status(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve()
+    state = run_state_dir(run_dir)
     manifest = _load_manifest(run_dir)
-    matrix = read_json(run_dir / "query_matrix.json", {"queries": []})
-    hops, raw_items, scored, cards = (read_jsonl(run_dir / f) for f in ("hops.jsonl", "raw_items.jsonl", "scored_candidates.jsonl", "evidence_cards.jsonl"))
+    matrix = read_json(state / "query_matrix.json", {"queries": []})
+    hops, raw_items, scored, cards = (read_jsonl(state / f) for f in ("hops.jsonl", "raw_items.jsonl", "scored_candidates.jsonl", "evidence_cards.jsonl"))
     grades = {"S": 0, "A": 0, "B": 0, "DROP": 0}
     roles: dict[str, int] = {}
     persps: dict[str, int] = {}
@@ -413,8 +436,8 @@ def cmd_status(args: argparse.Namespace) -> int:
         if g in {"S", "A"}:
             sa_tot += 1
             sa_ft += bool(c.get("fulltext_read"))
-    ft_files = list((run_dir / "fulltexts").glob("*.md")) if (run_dir / "fulltexts").exists() else []
-    disc_cnt = len((read_json(run_dir / "discovered_sources.json", {"sources": []}) or {}).get("sources") or [])
+    ft_files = list((state / "fulltexts").glob("*.md")) if (state / "fulltexts").exists() else []
+    disc_cnt = len((read_json(state / "discovered_sources.json", {"sources": []}) or {}).get("sources") or [])
     pack = manifest.get("domain_pack") or detect_domain_pack(manifest.get("topic", ""), "auto")
 
     if pack == "universal" and disc_cnt < 4 and not matrix.get("queries"):
@@ -434,7 +457,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     print(json.dumps({
         "run_id": manifest["run_id"], "topic": manifest["topic"], "mode": manifest["mode"], "intent": manifest.get("intent", "general"),
-        "domain_pack": pack, "discovered_sources_count": disc_cnt, "anchor_date": manifest["anchor_date"], "current_stage": manifest["current_stage"],
+        "domain_pack": pack, "workspace_dir": str(state), "discovered_sources_count": disc_cnt, "anchor_date": manifest["anchor_date"], "current_stage": manifest["current_stage"],
         "queries_planned": len(matrix.get("queries", [])), "hops_recorded": len(hops), "raw_items": len(raw_items),
         "scored_candidates": len(scored), "selected_for_fetch": sum(1 for s in scored if s.get("selected_for_fetch")),
         "fulltexts_downloaded": len(ft_files), "evidence_cards": len(cards), "grades": grades,
@@ -446,7 +469,8 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 def cmd_export_bib(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve()
-    cards, dropped_auto = read_jsonl(run_dir / "evidence_cards.jsonl"), read_jsonl(run_dir / "dropped_items.jsonl")
+    state = run_state_dir(run_dir)
+    cards, dropped_auto = read_jsonl(state / "evidence_cards.jsonl"), read_jsonl(state / "dropped_items.jsonl")
     kept = sorted([c for c in cards if c.get("grade") != "DROP"], key=lambda c: (-float(c.get("total_score", 0)), c["evidence_id"]))
     dropped_llm = [c for c in cards if c.get("grade") == "DROP"]
     lines = [
@@ -467,7 +491,9 @@ def cmd_export_bib(args: argparse.Namespace) -> int:
         lines.append(f"- [{c['evidence_id']}] ({c.get('published_at') or 'n.d.'}, {c['grade']}级/{c['total_score']:.1f}分) [{c['title']}]({c['raw_url']}) — `{c['domain']}`{inj_note}")
     output = "\n".join(lines) + "\n"
     if args.out:
-        Path(args.out).write_text(output, encoding="utf-8")
+        out_p = Path(args.out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(output, encoding="utf-8")
     else:
         print(output)
     return 0
@@ -475,8 +501,9 @@ def cmd_export_bib(args: argparse.Namespace) -> int:
 
 def cmd_export_brief(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve()
+    state = run_state_dir(run_dir)
     manifest = _load_manifest(run_dir)
-    kept = sorted([c for c in read_jsonl(run_dir / "evidence_cards.jsonl") if c.get("grade") != "DROP"], key=lambda c: (-float(c.get("total_score", 0)), c["evidence_id"]))
+    kept = sorted([c for c in read_jsonl(state / "evidence_cards.jsonl") if c.get("grade") != "DROP"], key=lambda c: (-float(c.get("total_score", 0)), c["evidence_id"]))
     s_cards = [c for c in kept if c.get("grade") == "S"]
     counter = [c for c in kept if c.get("source_role") == "counterevidence" or c.get("perspective") == "counterevidence"]
     inj = [c for c in kept if c.get("injection_warning")]
@@ -518,15 +545,20 @@ def cmd_list_runs(args: argparse.Namespace) -> int:
     runs = []
     if base.exists():
         for ch in sorted(base.iterdir(), reverse=True):
-            if not ch.is_dir() or not (mp := ch / "run_manifest.json").exists():
+            if not ch.is_dir():
+                continue
+            st = run_state_dir(ch)
+            mp = st / "run_manifest.json"
+            if not mp.exists():
                 continue
             man = read_json(mp, {}) or {}
-            cards = read_jsonl(ch / "evidence_cards.jsonl")
+            cards = read_jsonl(st / "evidence_cards.jsonl")
             runs.append({
                 "run_id": man.get("run_id", ch.name), "path": str(ch), "topic": man.get("topic", ""), "mode": man.get("mode", ""),
                 "domain_pack": man.get("domain_pack") or detect_domain_pack(man.get("topic", ""), "auto"),
                 "anchor_date": man.get("anchor_date", ""), "current_stage": man.get("current_stage", ""),
                 "valid_cards": sum(1 for c in cards if c.get("grade") != "DROP"),
+                "has_readme": (ch / "README.md").exists(),
                 "has_report": (ch / "report.md").exists(), "has_visual_html": (ch / "report_visual.html").exists(),
             })
     print(json.dumps({"base_dir": str(base), "total_runs": len(runs), "runs": runs}, ensure_ascii=False, indent=2))
@@ -535,10 +567,11 @@ def cmd_list_runs(args: argparse.Namespace) -> int:
 
 def cmd_verify_integrity(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve()
+    state = run_state_dir(run_dir)
     manifest = _load_manifest(run_dir)
     issues, corrupt = [], {}
     for fn in ("hops.jsonl", "raw_items.jsonl", "scored_candidates.jsonl", "dropped_items.jsonl", "evidence_cards.jsonl"):
-        if not (fp := run_dir / fn).exists():
+        if not (fp := state / fn).exists():
             continue
         bad = []
         with fp.open("r", encoding="utf-8") as f:
@@ -552,7 +585,7 @@ def cmd_verify_integrity(args: argparse.Namespace) -> int:
             corrupt[fn] = bad
             issues.append(f"Corrupt JSONL line(s) in {fn}: {bad}")
 
-    cards = read_jsonl(run_dir / "evidence_cards.jsonl")
+    cards = read_jsonl(state / "evidence_cards.jsonl")
     seen_e, seen_s, missing_ft = set(), set(), []
     for c in cards:
         eid, sid = str(c.get("evidence_id") or ""), str(c.get("source_id") or "")
@@ -563,7 +596,7 @@ def cmd_verify_integrity(args: argparse.Namespace) -> int:
         seen_e.add(eid)
         seen_s.add(sid)
         if c.get("fulltext_read") and not c.get("fulltext_via_browser_or_local"):
-            ft_p = run_dir / "fulltexts" / f"{sid}.md"
+            ft_p = state / "fulltexts" / f"{sid}.md"
             if not ft_p.exists() or ft_p.stat().st_size < 150:
                 missing_ft.append(eid or sid)
         if contains_secret(json.dumps(c, ensure_ascii=False)):
@@ -577,10 +610,11 @@ def cmd_verify_integrity(args: argparse.Namespace) -> int:
 
 def cmd_next_batch(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve()
+    state = run_state_dir(run_dir)
     _load_manifest(run_dir)
-    scored = read_jsonl(run_dir / "scored_candidates.jsonl")
-    graded = {c.get("source_id") for c in read_jsonl(run_dir / "evidence_cards.jsonl") if c.get("source_id")}
-    fetch_meta = read_json(run_dir / "fetch_manifest.json", {}) or {}
+    scored = read_jsonl(state / "scored_candidates.jsonl")
+    graded = {c.get("source_id") for c in read_jsonl(state / "evidence_cards.jsonl") if c.get("source_id")}
+    fetch_meta = read_json(state / "fetch_manifest.json", {}) or {}
     selected = [s for s in scored if s.get("selected_for_fetch")]
     remaining = [s for s in selected if s.get("source_id") not in graded]
 
@@ -596,7 +630,7 @@ def cmd_next_batch(args: argparse.Namespace) -> int:
     items_out = []
     for cand in interleaved[: args.size]:
         sid = cand["source_id"]
-        ft_p = run_dir / "fulltexts" / f"{sid}.md"
+        ft_p = state / "fulltexts" / f"{sid}.md"
         ft_ok = ft_p.exists() and ft_p.stat().st_size >= 150
         fe = fetch_meta.get(sid, {}) if isinstance(fetch_meta, dict) else {}
         row = {
@@ -616,7 +650,7 @@ def cmd_next_batch(args: argparse.Namespace) -> int:
 def cmd_diff(args: argparse.Namespace) -> int:
     old_dir, new_dir = Path(args.old).expanduser().resolve(), Path(args.new).expanduser().resolve()
     old_man, new_man = _load_manifest(old_dir), _load_manifest(new_dir)
-    _pool = lambda rd: [c for c in read_jsonl(rd / "evidence_cards.jsonl") if c.get("grade") != "DROP"] or [s for s in read_jsonl(rd / "scored_candidates.jsonl") if s.get("selected_for_fetch")]
+    _pool = lambda rd: [c for c in read_jsonl(run_state_dir(rd) / "evidence_cards.jsonl") if c.get("grade") != "DROP"] or [s for s in read_jsonl(run_state_dir(rd) / "scored_candidates.jsonl") if s.get("selected_for_fetch")]
     old_items, new_items = _pool(old_dir), _pool(new_dir)
     old_map = {r["source_id"]: r for r in old_items if r.get("source_id")}
     new_map = {r["source_id"]: r for r in new_items if r.get("source_id")}
@@ -648,8 +682,9 @@ def cmd_diff(args: argparse.Namespace) -> int:
 
 def build_ai_handoff(run_dir: Path, report_path: Path | None = None) -> dict[str, Any]:
     """Build a token-efficient, citation-verified handoff package optimized for downstream AI agents."""
+    state = run_state_dir(run_dir)
     manifest = _load_manifest(run_dir)
-    valid = sorted([c for c in read_jsonl(run_dir / "evidence_cards.jsonl") if c.get("grade") != "DROP"], key=lambda c: (-float(c.get("total_score", 0)), str(c.get("evidence_id", ""))))
+    valid = sorted([c for c in read_jsonl(state / "evidence_cards.jsonl") if c.get("grade") != "DROP"], key=lambda c: (-float(c.get("total_score", 0)), str(c.get("evidence_id", ""))))
     families = sorted({str(c.get("source_family") or c.get("domain") or "") for c in valid if c.get("domain")})
     rep_file = report_path or (run_dir / "report.md")
     rep_md = rep_file.read_text(encoding="utf-8") if rep_file.exists() else ""
@@ -706,9 +741,111 @@ def build_ai_handoff(run_dir: Path, report_path: Path | None = None) -> dict[str
 
 
 def cmd_export_ai(args: argparse.Namespace) -> int:
-    pkg = build_ai_handoff(Path(args.run_dir).expanduser().resolve(), report_path=Path(args.report).expanduser().resolve() if args.report else None)
+    run_dir = Path(args.run_dir).expanduser().resolve()
+    pkg = build_ai_handoff(run_dir, report_path=Path(args.report).expanduser().resolve() if args.report else None)
     out_txt = json.dumps({k: v for k, v in pkg.items() if k != "markdown_handoff"}, ensure_ascii=False, indent=2) + "\n" if args.format == "json" else pkg["markdown_handoff"]
     emit_text_output(out_txt, args.out, {"status": "ok", "format": args.format, "bytes": len(out_txt.encode("utf-8")), "verified_evidence": pkg["meta"]["verified_evidence_count"]})
+    if args.out and Path(args.out).expanduser().resolve().parent == run_dir:
+        write_run_readme(run_dir)
+    return 0
+
+
+def _merge_move_dir(src: Path, dst: Path) -> None:
+    if not dst.exists():
+        shutil.move(str(src), str(dst))
+        return
+    dst.mkdir(parents=True, exist_ok=True)
+    for item in list(src.iterdir()):
+        target = dst / item.name
+        if item.is_dir():
+            _merge_move_dir(item, target)
+        else:
+            if target.exists():
+                target.unlink()
+            shutil.move(str(item), str(target))
+    try:
+        src.rmdir()
+    except OSError:
+        shutil.rmtree(src, ignore_errors=True)
+
+
+def cmd_finalize(args: argparse.Namespace) -> int:
+    """Organize run folder so root holds only clean deliverables + README.md, isolating internals into `_workspace/`."""
+    run_dir = Path(args.run_dir).expanduser().resolve()
+    manifest = _load_manifest(run_dir)
+    ws = run_dir / WORKSPACE_DIR_NAME
+    ws.mkdir(parents=True, exist_ok=True)
+
+    moved_to_ws: list[str] = []
+    cleaned_tmp: list[str] = []
+
+    for fn in INTERNAL_STATE_FILES:
+        src = run_dir / fn
+        if src.is_file():
+            dst = ws / fn
+            if dst.exists():
+                dst.unlink()
+            shutil.move(str(src), str(dst))
+            moved_to_ws.append(fn)
+
+    for dn in INTERNAL_STATE_DIRS:
+        src_d = run_dir / dn
+        if src_d.is_dir():
+            _merge_move_dir(src_d, ws / dn)
+            moved_to_ws.append(f"{dn}/")
+
+    for entry in sorted(run_dir.iterdir(), key=lambda p: p.name.lower()):
+        if entry.is_file() and is_temp_input_file(entry.name):
+            if args.keep_tmp:
+                tmp_dir = ws / "tmp"
+                tmp_dir.mkdir(parents=True, exist_ok=True)
+                dst = tmp_dir / entry.name
+                if dst.exists():
+                    dst.unlink()
+                shutil.move(str(entry), str(dst))
+                moved_to_ws.append(f"tmp/{entry.name}")
+            else:
+                entry.unlink()
+                cleaned_tmp.append(entry.name)
+
+    ws_tmp = ws / "tmp"
+    if not args.keep_tmp and ws_tmp.is_dir():
+        for tf in sorted(ws_tmp.iterdir(), key=lambda p: p.name.lower()):
+            if tf.is_file():
+                tf.unlink()
+                cleaned_tmp.append(f"{WORKSPACE_DIR_NAME}/tmp/{tf.name}")
+        try:
+            ws_tmp.rmdir()
+        except OSError:
+            pass
+
+    fm_path = ws / "fetch_manifest.json"
+    if fm_path.is_file():
+        fm = read_json(fm_path, {})
+        if isinstance(fm, dict):
+            changed = False
+            for entry in fm.values():
+                if isinstance(entry, dict) and isinstance(entry.get("fulltext_path"), str):
+                    norm_p = entry["fulltext_path"].replace("\\", "/")
+                    if norm_p.startswith("fulltexts/"):
+                        entry["fulltext_path"] = f"{WORKSPACE_DIR_NAME}/{norm_p}"
+                        changed = True
+            if changed:
+                write_json(fm_path, fm)
+
+    manifest["layout"] = "workspace_v2"
+    manifest["state_dir"] = WORKSPACE_DIR_NAME
+    manifest["finalized_utc"] = now_utc_iso()
+    if manifest.get("current_stage") == "stage_5_report_verified":
+        manifest["current_stage"] = "stage_6_finalized"
+    write_json(ws / "run_manifest.json", manifest)
+
+    readme_path = write_run_readme(run_dir)
+    deliverables = [p.name for p in sorted(run_dir.iterdir(), key=lambda x: x.name.lower()) if p.is_file()]
+    print(json.dumps({
+        "status": "ok", "run_dir": str(run_dir), "workspace_dir": str(ws), "readme_path": str(readme_path),
+        "user_deliverables": deliverables, "moved_to_workspace": moved_to_ws, "cleaned_temp_files": cleaned_tmp,
+    }, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -779,6 +916,9 @@ def build_parser() -> argparse.ArgumentParser:
     pnb = _add("next-batch", cmd_next_batch, "Return next ungraded archetype-balanced batch")
     pnb.add_argument("--size", type=int, default=6)
     pnb.add_argument("--include-preview", action="store_true")
+
+    pfin = _add("finalize", cmd_finalize, "Archive internal state to _workspace/, clean temp inputs, and refresh README.md")
+    pfin.add_argument("--keep-tmp", action="store_true", help="Move temporary batch/input JSONs to _workspace/tmp/ instead of deleting them")
     return p
 
 

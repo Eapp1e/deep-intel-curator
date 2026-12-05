@@ -33,6 +33,7 @@ from _common import (
     parse_date_utc,
     read_json,
     resolve_feed_url,
+    run_state_dir,
 )
 
 ensure_utf8_stdio()
@@ -519,7 +520,7 @@ DEFAULT_CHANNELS = ["hackernews", "arxiv", "hf_papers", "github", "v2ex", "jueji
 
 def cmd_harvest(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve() if args.run_dir else None
-    man = read_json(run_dir / "run_manifest.json", {}) if run_dir else {}
+    man = read_json(run_state_dir(run_dir) / "run_manifest.json", {}) if run_dir else {}
     effective_intent = args.intent or (man or {}).get("intent") or "general"
     effective_pack = args.domain if args.domain and args.domain != "auto" else ((man or {}).get("domain_pack") or detect_domain_pack(args.query, "auto"))
     matrix = load_effective_source_matrix(domain_pack=effective_pack, run_dir=run_dir)

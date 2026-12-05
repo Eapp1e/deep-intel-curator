@@ -244,9 +244,9 @@ def test_full_anti_laziness_lifecycle(tmp_path: Path) -> None:
         assert sid_data["raw_items"] == idx
 
         # Write fulltext file on disk to prove fulltext_read
-        from _common import compute_source_id
+        from _common import compute_source_id, run_state_dir
         sid = compute_source_id(canonicalize_locator(url))
-        ft_path = run_dir / "fulltexts" / f"{sid}.md"
+        ft_path = run_state_dir(run_dir) / "fulltexts" / f"{sid}.md"
         ft_path.write_text("# Fulltext\n" + ("Detailed verifiable engineering content. " * 15), encoding="utf-8")
 
         cards_payload.append({
@@ -1020,11 +1020,13 @@ def test_func_round2_html_metadata_feed_autodetect_and_backfill(tmp_path: Path) 
     assert meta2["author_detected"] == "Martin"
 
     # Backfill published_at & surface discovered_feed_url in nominate
+    from _common import run_state_dir
     r = _run_cli("ledger.py", "init", "--topic", "Source Hunt Test", "--mode", "source-hunt", "--out-dir", str(tmp_path))
     rd = Path(json.loads(r.stdout)["run_dir"])
+    st = run_state_dir(rd)
     u = "https://custom-site.org/articles/deep-dive"
     sid = compute_source_id(canonicalize_locator(u))
-    (rd / "fetch_manifest.json").write_text(json.dumps({
+    (st / "fetch_manifest.json").write_text(json.dumps({
         sid: {
             "domain": "custom-site.org",
             "fetched_ok": True,
@@ -1036,7 +1038,7 @@ def test_func_round2_html_metadata_feed_autodetect_and_backfill(tmp_path: Path) 
         "url": u, "title": "Deep Dive", "perspective": "domain_analysis", "source_role": "secondary",
         "fulltext_read": True, "rule_score": 40, "information_gain": 18, "evidence_rigor": 14, "depth_actionability": 14,
     }])).returncode == 0
-    saved_card = json.loads((rd / "evidence_cards.jsonl").read_text(encoding="utf-8").strip())
+    saved_card = json.loads((st / "evidence_cards.jsonl").read_text(encoding="utf-8").strip())
     assert saved_card["published_at"] == "2026-11-20"
 
     empty_reg = tmp_path / "empty_reg.yaml"
@@ -1146,13 +1148,15 @@ def test_evo10_arxiv_url_and_openalex_abstract() -> None:
 
 def test_evo10_atomic_jsonl_corrupt_recovery_list_runs_and_integrity(tmp_path: Path) -> None:
     """Round 5: Verify corrupt JSONL recovery, list-runs, and verify-integrity detection."""
+    from _common import run_state_dir
     r = _run_cli("ledger.py", "init", "--topic", "GLP-1 Trials", "--mode", "radar", "--out-dir", str(tmp_path))
     rd = Path(json.loads(r.stdout)["run_dir"])
+    st = run_state_dir(rd)
 
     lr = json.loads(_run_cli("ledger.py", "list-runs", "--out-dir", str(tmp_path)).stdout)
     assert lr["total_runs"] == 1 and lr["runs"][0]["domain_pack"] == "universal"
 
-    (rd / "raw_items.jsonl").write_text(
+    (st / "raw_items.jsonl").write_text(
         json.dumps({"source_id": "s1", "raw_url": "https://who.int/a", "domain": "who.int", "title": "WHO Guideline", "channels_seen": ["web"], "perspectives_seen": ["primary_official"], "stream_ranks": {"web:primary_official": 1}})
         + "\n{\"broken_trailing_crash\n",
         encoding="utf-8",
@@ -1195,9 +1199,10 @@ def test_evo10_rubric_rigor_cap_and_sa_key_facts_gate(tmp_path: Path) -> None:
         }
         for i in range(1, 7)
     ]))
+    from _common import run_state_dir
     ev_out = json.loads(r_ev.stdout)
     assert any("auto-capped evidence_rigor" in w for w in ev_out["warnings"])
-    saved = [json.loads(l) for l in (rd / "evidence_cards.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    saved = [json.loads(l) for l in (run_state_dir(rd) / "evidence_cards.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
     assert all(c["semantic_breakdown"]["evidence_rigor"] == 8.0 for c in saved)
 
     cov = json.loads(_run_cli("gate_check.py", "--stage", "coverage", "--run-dir", str(rd)).stdout)
@@ -1383,24 +1388,26 @@ def test_scrapling_adaptive_parser_tables_cjk_charset_and_replay_cache(tmp_path:
     assert compute_element_similarity(fp1, diag2["fingerprint"]) >= 0.70
 
     # End-to-end offline --replay-cache CLI execution (zero network)
+    from _common import run_state_dir
     r_init = _run_cli("ledger.py", "init", "--topic", "Cache Replay Test", "--mode", "radar", "--out-dir", str(tmp_path))
     rd = Path(json.loads(r_init.stdout)["run_dir"])
+    st = run_state_dir(rd)
     test_url = "https://bench.example.org/2026/engine"
     sid = compute_source_id(canonicalize_locator(test_url))
-    (rd / "scored_candidates.jsonl").write_text(json.dumps({
+    (st / "scored_candidates.jsonl").write_text(json.dumps({
         "source_id": sid, "raw_url": test_url, "domain": "bench.example.org",
         "title": "Engine Benchmark 2026", "selected_for_fetch": True, "rule_score": 40.0,
     }) + "\n", encoding="utf-8")
-    (rd / "html_cache").mkdir(parents=True, exist_ok=True)
-    (rd / "html_cache" / f"{sid}.html").write_text(noisy_html, encoding="utf-8")
+    (st / "html_cache").mkdir(parents=True, exist_ok=True)
+    (st / "html_cache" / f"{sid}.html").write_text(noisy_html, encoding="utf-8")
 
     r_fetch = _run_cli("fetcher.py", "fetch", "--run-dir", str(rd), "--replay-cache", "--no-jina")
     assert r_fetch.returncode == 0, r_fetch.stderr
     f_out = json.loads(r_fetch.stdout)
     assert f_out["fetched_ok"] == 1
     assert f_out["learned_domain_fingerprints"] == 1
-    assert (rd / "domain_fingerprints.json").exists()
-    assert "| vLLM + Eagle3 | 1.8x | Yes |" in (rd / "fulltexts" / f"{sid}.md").read_text(encoding="utf-8")
+    assert (st / "domain_fingerprints.json").exists()
+    assert "| vLLM + Eagle3 | 1.8x | Yes |" in (st / "fulltexts" / f"{sid}.md").read_text(encoding="utf-8")
 
 
 def test_scrapling_link_extractor_and_sitemap_parser() -> None:
@@ -1456,3 +1463,90 @@ def test_skill_contract_assets_and_right_aligned_lang_toggle() -> None:
 
     vis = (SCRIPTS_DIR / "visualizer.py").read_text(encoding="utf-8")
     assert vis.index('onclick="window.print()"') < vis.index('id="lang-toggle-btn"')
+
+
+def test_workspace_isolation_finalize_and_auto_readme(tmp_path: Path) -> None:
+    """Verify _workspace/ isolation on new runs, legacy flat backward compatibility, finalize migration, and auto README.md."""
+    from _common import compute_source_id, canonicalize_locator, run_state_dir
+
+    # 1. Fresh v2 run isolates all internal files under _workspace/ and writes README.md
+    r_init = _run_cli("ledger.py", "init", "--topic", "边缘推理引擎评估", "--mode", "radar", "--out-dir", str(tmp_path))
+    assert r_init.returncode == 0, r_init.stderr
+    init_meta = json.loads(r_init.stdout)
+    rd = Path(init_meta["run_dir"])
+    assert (rd / "_workspace" / "run_manifest.json").exists()
+    assert not (rd / "run_manifest.json").exists()
+    assert (rd / "README.md").exists()
+    assert sorted(p.name for p in rd.iterdir()) == ["README.md", "_workspace"]
+
+    # Add evidence, render HTML, export AI handoff -> README.md auto-updates with clean deliverables
+    url1 = "https://example.org/edge-runtime"
+    sid1 = compute_source_id(canonicalize_locator(url1))
+    (rd / "_workspace" / "fulltexts" / f"{sid1}.md").write_text("# Edge Runtime\n" + ("Benchmark facts. " * 20), encoding="utf-8")
+    assert _run_cli("ledger.py", "add-evidence", "--run-dir", str(rd), "--json", json.dumps([{
+        "url": url1, "title": "Edge Runtime Benchmark", "perspective": "primary_official", "source_role": "primary",
+        "fulltext_read": True, "rule_score": 40, "information_gain": 17, "evidence_rigor": 14, "depth_actionability": 14,
+        "key_facts": ["Throughput 3.2x"],
+    }])).returncode == 0
+    (rd / "report.md").write_text("# 边缘推理引擎评估\n\n## 核心趋势速览\n结论 [E1]。\n", encoding="utf-8")
+    assert _run_cli("visualizer.py", "render", "--run-dir", str(rd)).returncode == 0
+    assert _run_cli("ledger.py", "export-ai", "--run-dir", str(rd), "--format", "md", "--out", str(rd / "ai_handoff.md")).returncode == 0
+    readme_txt = (rd / "README.md").read_text(encoding="utf-8")
+    assert "report_visual.html" in readme_txt and "report.md" in readme_txt and "ai_handoff.md" in readme_txt
+    assert "先看哪个" in readme_txt and "_workspace/" in readme_txt
+
+    # 2. Legacy flat run still works BEFORE finalize, and cleanly migrates on finalize
+    legacy = tmp_path / "2026-12-05_legacy_run"
+    (legacy / "fulltexts").mkdir(parents=True)
+    url2 = "https://arxiv.org/abs/2612.00001"
+    sid2 = compute_source_id(canonicalize_locator(url2))
+    (legacy / "fulltexts" / f"{sid2}.md").write_text("# Paper\n" + ("Detailed experimental evidence. " * 20), encoding="utf-8")
+    (legacy / "run_manifest.json").write_text(json.dumps({
+        "schema_version": "2.2.0", "run_id": legacy.name, "topic": "Legacy Kaggle 评估", "mode": "radar",
+        "intent": "general", "domain_pack": "tech_ai_coding", "languages": ["zh", "en"],
+        "anchor_date": "2026-12-05", "current_stage": "stage_5_report_verified",
+        "thresholds": {"required_perspectives": ["primary_official", "domain_analysis", "community_feedback"]},
+    }), encoding="utf-8")
+    (legacy / "evidence_cards.jsonl").write_text(json.dumps({
+        "evidence_id": "E1", "source_id": sid2, "raw_url": url2, "domain": "arxiv.org",
+        "source_family": "arxiv.org", "title": "Paper", "perspective": "primary_official",
+        "source_role": "primary", "fulltext_read": True, "rule_score": 40, "semantic_score": 45,
+        "total_score": 85, "grade": "S", "key_facts": ["Fact 1"],
+    }) + "\n", encoding="utf-8")
+    (legacy / "fetch_manifest.json").write_text(json.dumps({
+        sid2: {"source_id": sid2, "fetched_ok": True, "fulltext_path": f"fulltexts/{sid2}.md"}
+    }), encoding="utf-8")
+    for fn in ("hops.jsonl", "raw_items.jsonl", "scored_candidates.jsonl", "dropped_items.jsonl"):
+        (legacy / fn).write_text("", encoding="utf-8")
+    (legacy / "bib_appendix.md").write_text("## Bib\n", encoding="utf-8")
+    (legacy / "synthesis_brief.md").write_text("# Brief\n", encoding="utf-8")
+    for tmp_fn in ("batch_primary.json", "cards_b1.json", "plan_input.json", "discovered_input.json"):
+        (legacy / tmp_fn).write_text("[]", encoding="utf-8")
+    (legacy / "report.md").write_text("# Legacy Report\n", encoding="utf-8")
+    (legacy / "report_visual.html").write_text("<html></html>", encoding="utf-8")
+    (legacy / "ai_handoff.md").write_text("<report_findings></report_findings>", encoding="utf-8")
+
+    # Backward compatibility check BEFORE finalize
+    assert run_state_dir(legacy) == legacy
+    assert _run_cli("ledger.py", "status", "--run-dir", str(legacy)).returncode == 0
+    assert _run_cli("ledger.py", "verify-integrity", "--run-dir", str(legacy)).returncode == 0
+
+    # Finalize migrates internals to _workspace/, cleans temp JSONs, refreshes README.md
+    r_fin = _run_cli("ledger.py", "finalize", "--run-dir", str(legacy))
+    assert r_fin.returncode == 0, r_fin.stderr
+    fin = json.loads(r_fin.stdout)
+    assert sorted(p.name for p in legacy.iterdir()) == ["README.md", "_workspace", "ai_handoff.md", "report.md", "report_visual.html"]
+    assert set(fin["cleaned_temp_files"]) == {"batch_primary.json", "cards_b1.json", "plan_input.json", "discovered_input.json"}
+    assert (legacy / "_workspace" / "fulltexts" / f"{sid2}.md").exists()
+    assert (legacy / "_workspace" / "bib_appendix.md").exists()
+    assert json.loads((legacy / "_workspace" / "fetch_manifest.json").read_text(encoding="utf-8"))[sid2]["fulltext_path"] == f"_workspace/fulltexts/{sid2}.md"
+    assert _run_cli("ledger.py", "verify-integrity", "--run-dir", str(legacy)).returncode == 0
+    lr = json.loads(_run_cli("ledger.py", "list-runs", "--out-dir", str(tmp_path)).stdout)
+    assert lr["total_runs"] == 2 and all(r["has_readme"] for r in lr["runs"])
+
+    # Verify --keep-tmp preserves stray temp inputs inside _workspace/tmp/
+    (rd / "batch_extra.json").write_text("[]", encoding="utf-8")
+    r_keep = _run_cli("ledger.py", "finalize", "--run-dir", str(rd), "--keep-tmp")
+    assert r_keep.returncode == 0, r_keep.stderr
+    assert not (rd / "batch_extra.json").exists()
+    assert (rd / "_workspace" / "tmp" / "batch_extra.json").exists()

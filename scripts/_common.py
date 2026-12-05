@@ -8,6 +8,7 @@ Ported/adapted from MIT-licensed designs in:
 """
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import io
 import json
@@ -62,6 +63,44 @@ PERSPECTIVES = ["primary_official", "domain_analysis", "community_feedback", "da
 SOURCE_ROLES = ["primary", "secondary", "community", "counterevidence"]
 INTENTS = ["general", "projects_tools", "research_papers", "industry_news", "product_experience"]
 RRF_K = 60
+
+WORKSPACE_DIR_NAME = "_workspace"
+INTERNAL_STATE_FILES = (
+    "run_manifest.json",
+    "discovered_sources.json",
+    "query_matrix.json",
+    "hops.jsonl",
+    "raw_items.jsonl",
+    "scored_candidates.jsonl",
+    "dropped_items.jsonl",
+    "fetch_manifest.json",
+    "domain_fingerprints.json",
+    "evidence_cards.jsonl",
+    "bib_appendix.md",
+    "synthesis_brief.md",
+)
+INTERNAL_STATE_DIRS = ("fulltexts", "html_cache", "tmp")
+LEGACY_MARKER_FILES = (
+    "run_manifest.json",
+    "evidence_cards.jsonl",
+    "scored_candidates.jsonl",
+    "raw_items.jsonl",
+    "hops.jsonl",
+)
+TEMP_INPUT_PATTERNS = (
+    "batch_*.json",
+    "batch_*.jsonl",
+    "cards_*.json",
+    "cards_*.jsonl",
+    "plan_input.json",
+    "discovered_input.json",
+    "*_batch.json",
+    "*_batch.jsonl",
+    "*_input.json",
+    "*_input.jsonl",
+    "tmp_*.json",
+    "tmp_*.jsonl",
+)
 
 MODE_CONFIGS: dict[str, dict[str, Any]] = {
     "radar": {
@@ -319,7 +358,7 @@ def load_effective_source_matrix(
 
     discovered_platforms: dict[str, dict[str, Any]] = {}
     if run_dir is not None:
-        disc_data = read_json(Path(run_dir) / "discovered_sources.json", {}) or {}
+        disc_data = read_json(run_state_dir(Path(run_dir)) / "discovered_sources.json", {}) or {}
         for row in disc_data.get("sources") or []:
             dom = str(row.get("domain") or "").strip().lower() if isinstance(row, dict) else ""
             if dom:
@@ -576,3 +615,227 @@ def sanitize_untrusted_delimiters(text: str) -> str:
 
 def grade_from_score(total_score: float) -> str:
     return "S" if total_score >= 85.0 else ("A" if total_score >= 70.0 else ("B" if total_score >= 55.0 else "DROP"))
+
+
+def is_temp_input_file(name: str) -> bool:
+    low = name.lower()
+    return any(fnmatch.fnmatchcase(low, pat) for pat in TEMP_INPUT_PATTERNS)
+
+
+def run_state_dir(run_dir: Path, *, create: bool = False) -> Path:
+    """Resolve internal pipeline state directory (`<run_dir>/_workspace/` or legacy flat `<run_dir>`)."""
+    rd = Path(run_dir)
+    ws = rd / WORKSPACE_DIR_NAME
+    if ws.is_dir():
+        return ws
+    if any((rd / fn).exists() for fn in LEGACY_MARKER_FILES):
+        return rd
+    if create:
+        ws.mkdir(parents=True, exist_ok=True)
+    return ws
+
+
+def _format_file_size(num_bytes: int) -> str:
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    if num_bytes < 1024 * 1024:
+        return f"{num_bytes / 1024:.1f} KB"
+    return f"{num_bytes / (1024 * 1024):.2f} MB"
+
+
+_STAGE_LABELS_ZH = {
+    "stage_0_anchored": "初始化完成（调研中）",
+    "stage_1a_sources_discovered": "已完成动态寻源（调研中）",
+    "stage_1_planned": "已制定检索矩阵（调研中）",
+    "stage_2_harvesting": "正在采集信源（调研中）",
+    "stage_2_breadth_passed": "已通过广度门禁（待全文精读）",
+    "stage_3a_rule_scored": "已完成规则初筛（待全文抽取）",
+    "stage_3b_evidence_graded": "正在精读打分（调研中）",
+    "stage_4_coverage_passed": "已通过覆盖度门禁（待成文）",
+    "stage_4_coverage_overridden": "覆盖度达上限已放行（含盲区披露）",
+    "stage_5_report_verified": "已通过终稿核验",
+    "stage_6_finalized": "已归档交付",
+}
+_STAGE_LABELS_EN = {
+    "stage_0_anchored": "Initialized (In Progress)",
+    "stage_1a_sources_discovered": "Sources Discovered (In Progress)",
+    "stage_1_planned": "Query Matrix Planned (In Progress)",
+    "stage_2_harvesting": "Harvesting Sources (In Progress)",
+    "stage_2_breadth_passed": "Breadth Gate Passed",
+    "stage_3a_rule_scored": "Rule Scored",
+    "stage_3b_evidence_graded": "Grading Evidence (In Progress)",
+    "stage_4_coverage_passed": "Coverage Gate Passed",
+    "stage_4_coverage_overridden": "Coverage Override Applied",
+    "stage_5_report_verified": "Report Verified",
+    "stage_6_finalized": "Finalized",
+}
+_DELIVERABLES_ZH: tuple[tuple[str, str, str], ...] = (
+    ("report_visual.html", "交互式可视化报告（首选）", "日常阅读、中英文切换、洞察图表、信源筛选、打印 PDF"),
+    ("report.md", "完整研究报告（Markdown 原文）", "归档到 Obsidian / Notion、纯文本检索、二次编辑"),
+    ("report_en.md", "英文伴随版报告（Markdown）", "英文阅读与分享（同时为网页报告中英切换提供英文正文）"),
+    ("report_zh.md", "中文伴随版报告（Markdown）", "中文阅读（与英文主报告组成网页双语切换）"),
+    ("ai_handoff.md", "AI 交接上下文包（Markdown/XML）", "直接投喂给其他 AI 或 Agent 延续方案、代码或决策（保留 `[E#]` 溯源）"),
+    ("ai_handoff.json", "AI 交接结构化数据（JSON）", "供脚本、工作流或自动化 Agent 直接解析"),
+    ("curated_sources.opml", "精选信源订阅包（OPML 2.0）", "导入 Follow / Inoreader 等 RSS 阅读器持续追踪"),
+)
+_DELIVERABLES_EN: tuple[tuple[str, str, str], ...] = (
+    ("report_visual.html", "Interactive Visual Report (Start Here)", "Reading, ZH/EN toggle, visual insights, source filtering, PDF print"),
+    ("report.md", "Full Research Report (Markdown)", "Archiving in Obsidian/Notion, full-text search, editing"),
+    ("report_en.md", "English Companion Report (Markdown)", "English reading and bilingual HTML report source"),
+    ("report_zh.md", "Chinese Companion Report (Markdown)", "Chinese reading and bilingual HTML report source"),
+    ("ai_handoff.md", "AI Handoff Context (Markdown/XML)", "Paste into another AI/Agent for downstream tasks with `[E#]` citations"),
+    ("ai_handoff.json", "Structured AI Handoff (JSON)", "Machine-readable schema for scripts and agent pipelines"),
+    ("curated_sources.opml", "Curated Source Feeds (OPML 2.0)", "Import into RSS readers for continuous monitoring"),
+)
+
+
+def write_run_readme(run_dir: Path) -> Path:
+    """Generate a clean, user-facing `<run_dir>/README.md` explaining what to open and when."""
+    rd = Path(run_dir)
+    state = run_state_dir(rd)
+    manifest = read_json(state / "run_manifest.json", {}) or {}
+    cards = read_jsonl(state / "evidence_cards.jsonl")
+    hops = read_jsonl(state / "hops.jsonl")
+    raw_items = read_jsonl(state / "raw_items.jsonl")
+    ft_dir = state / "fulltexts"
+    ft_count = len(list(ft_dir.glob("*.md"))) if ft_dir.is_dir() else 0
+
+    valid_cards = [c for c in cards if c.get("grade") != "DROP"]
+    sa_count = sum(1 for c in valid_cards if c.get("grade") in {"S", "A"})
+    families = {c.get("source_family") or c.get("domain", "") for c in valid_cards if c.get("domain")}
+
+    topic = str(manifest.get("topic") or rd.name).strip()
+    anchor_date = str(manifest.get("anchor_date") or today_iso())
+    mode = str(manifest.get("mode") or "deep-dive")
+    domain_pack = str(manifest.get("domain_pack") or "universal")
+    stage = str(manifest.get("current_stage") or "stage_0_anchored")
+    langs = [str(x).lower() for x in (manifest.get("languages") or ["zh", "en"])]
+    use_zh = ("zh" in langs) or bool(re.search(r"[\u4e00-\u9fff]", topic))
+
+    catalog = _DELIVERABLES_ZH if use_zh else _DELIVERABLES_EN
+    known_names = {name for name, _, _ in catalog}
+    internal_set = set(INTERNAL_STATE_FILES) | set(INTERNAL_STATE_DIRS) | {WORKSPACE_DIR_NAME, "README.md"}
+
+    rows: list[tuple[str, str, str, str]] = []
+    for fname, role, when in catalog:
+        fp = rd / fname
+        if fp.is_file():
+            rows.append((fname, _format_file_size(fp.stat().st_size), role, when))
+
+    if rd.is_dir():
+        for entry in sorted(rd.iterdir(), key=lambda p: p.name.lower()):
+            if entry.is_file() and not entry.name.startswith(".") and entry.name not in known_names and entry.name not in internal_set and not is_temp_input_file(entry.name):
+                extra_role = "附加导出文件" if use_zh else "Additional Deliverable"
+                extra_when = "本次调研额外生成的衍生文件" if use_zh else "Additional output artifact produced in this run"
+                rows.append((entry.name, _format_file_size(entry.stat().st_size), extra_role, extra_when))
+
+    has_visual = (rd / "report_visual.html").is_file()
+    has_report = (rd / "report.md").is_file()
+    has_handoff = (rd / "ai_handoff.md").is_file() or (rd / "ai_handoff.json").is_file()
+    ws_rel = f"{WORKSPACE_DIR_NAME}/" if state != rd else "./"
+
+    if use_zh:
+        stage_lbl = _STAGE_LABELS_ZH.get(stage, stage)
+        lines = [
+            f"# {topic}",
+            "",
+            f"- 调研日期：`{anchor_date}` | 模式：`{mode}` | 领域包：`{domain_pack}` | 状态：{stage_lbl}",
+            f"- 已核验信源：**{len(valid_cards)}** 条（S/A 级 **{sa_count}** 条，独立信源家族 **{len(families)}** 个，全文精读快照 **{ft_count}** 篇）",
+            "",
+            "## 先看哪个（快速开始）",
+            "",
+        ]
+        if has_visual:
+            lines.append("1. **日常阅读与查看图表**：直接双击打开 [`report_visual.html`](./report_visual.html)（单文件离线网页，内置正文、洞察图表、信源筛选、中英文切换与 AI 交接导出）。")
+        elif has_report:
+            lines.append("1. **阅读报告全文**：直接打开 [`report.md`](./report.md)。如需交互式网页版，可运行 `visualizer.py render` 生成 `report_visual.html`。")
+        else:
+            lines.append("当前调研仍在进行中，完成后会自动在此目录生成 `report_visual.html`、`report.md` 与 `ai_handoff.md`。")
+
+        if has_handoff:
+            hf_name = "ai_handoff.md" if (rd / "ai_handoff.md").is_file() else "ai_handoff.json"
+            lines.append(f"2. **交给其他 AI 继续干活**：直接上传或复制 [`{hf_name}`](./{hf_name})，已去除冗余排版并保留全部 `[E#]` 引用溯源。")
+        elif has_visual:
+            lines.append("2. **交给其他 AI 继续干活**：点击 `report_visual.html` 右上角的导出按钮，一键复制或下载 AI 交接文件。")
+        if has_report and has_visual:
+            lines.append("3. **归档或二次编辑**：使用 [`report.md`](./report.md)" + ("（英文版见 [`report_en.md`](./report_en.md)）" if (rd / "report_en.md").is_file() else "") + "。")
+
+        lines.extend(["", "## 交付文件一览", ""])
+        if rows:
+            lines.extend([
+                "| 文件 | 大小 | 定位 | 什么时候用 |",
+                "| :--- | :---: | :--- | :--- |",
+                *(f"| [`{fn}`](./{fn}) | {sz} | {role} | {when} |" for fn, sz, role, when in rows),
+            ])
+        else:
+            lines.append("- 暂无最终交付文件（流水线执行完成后会自动更新此清单）。")
+
+        lines.extend([
+            "",
+            f"## 内部工作目录（`{ws_rel}`）",
+            "",
+            "以下为流水线自动维护的中间状态与审计账本，**日常阅读无需打开**；仅在需要溯源核查、增量续跑或重新渲染网页报告时才会用到：",
+            "",
+            f"- `evidence_cards.jsonl`：`[E#]` 证据卡总账本（共 {len(cards)} 条，有效入选 {len(valid_cards)} 条）",
+            f"- `fulltexts/`：抓取并清洗后的信源正文 Markdown 原文（当前 {ft_count} 篇）",
+            f"- `run_manifest.json` / `query_matrix.json` / `hops.jsonl`：运行参数、查询矩阵与检索轨迹（{len(hops)} 轮）",
+            f"- `raw_items.jsonl` / `scored_candidates.jsonl` / `dropped_items.jsonl`：原始候选（{len(raw_items)} 条）、规则打分与淘汰审计记录",
+            "- `bib_appendix.md` / `synthesis_brief.md`：写作阶段生成的引用附录与证据提要",
+            "",
+            "提示：只需分享最终结论时，单独发送 `report_visual.html` 或 `report.md` 即可，无需附带 `_workspace/`。",
+            "",
+        ])
+    else:
+        stage_lbl = _STAGE_LABELS_EN.get(stage, stage)
+        lines = [
+            f"# {topic}",
+            "",
+            f"- Anchor Date: `{anchor_date}` | Mode: `{mode}` | Domain Pack: `{domain_pack}` | Status: {stage_lbl}",
+            f"- Verified Evidence: **{len(valid_cards)}** cards (**{sa_count}** S/A-tier across **{len(families)}** independent source families, **{ft_count}** fulltext snapshots)",
+            "",
+            "## Start Here",
+            "",
+        ]
+        if has_visual:
+            lines.append("1. **Read & Explore**: Open [`report_visual.html`](./report_visual.html) in any browser (offline single-file report with interactive charts, source filtering, ZH/EN toggle, and AI handoff export).")
+        elif has_report:
+            lines.append("1. **Read Report**: Open [`report.md`](./report.md). Run `visualizer.py render` to generate the interactive `report_visual.html`.")
+        else:
+            lines.append("This research run is still in progress. Deliverables (`report_visual.html`, `report.md`, `ai_handoff.md`) will appear here upon completion.")
+
+        if has_handoff:
+            hf_name = "ai_handoff.md" if (rd / "ai_handoff.md").is_file() else "ai_handoff.json"
+            lines.append(f"2. **Continue in Another AI**: Attach or paste [`{hf_name}`](./{hf_name}) — compact, citation-verified context preserving all `[E#]` references.")
+        if has_report and has_visual:
+            lines.append("3. **Archive or Edit**: Use [`report.md`](./report.md) for note-taking tools (Obsidian, Notion) or downstream editing.")
+
+        lines.extend(["", "## Deliverables", ""])
+        if rows:
+            lines.extend([
+                "| File | Size | Role | When to Use |",
+                "| :--- | :---: | :--- | :--- |",
+                *(f"| [`{fn}`](./{fn}) | {sz} | {role} | {when} |" for fn, sz, role, when in rows),
+            ])
+        else:
+            lines.append("- No user deliverables generated yet (this index updates automatically as stages finish).")
+
+        lines.extend([
+            "",
+            f"## Internal Workspace (`{ws_rel}`)",
+            "",
+            "Machine-managed pipeline state and audit trails live under `_workspace/`. You can ignore this folder for normal reading; keep it only if you need source auditing, delta reruns, or HTML re-rendering:",
+            "",
+            f"- `evidence_cards.jsonl` — Graded `[E#]` evidence ledger ({len(cards)} total, {len(valid_cards)} kept)",
+            f"- `fulltexts/` — Extracted Markdown snapshots of read sources ({ft_count} files)",
+            f"- `run_manifest.json` / `query_matrix.json` / `hops.jsonl` — Run config, query matrix, and retrieval trail ({len(hops)} hops)",
+            f"- `raw_items.jsonl` / `scored_candidates.jsonl` / `dropped_items.jsonl` — Raw candidates ({len(raw_items)}), rule scores, and drop audit",
+            "- `bib_appendix.md` / `synthesis_brief.md` — Intermediate drafting materials",
+            "",
+            "Tip: To share findings with someone else, send `report_visual.html` or `report.md` alone — `_workspace/` is not required.",
+            "",
+        ])
+
+    readme_path = rd / "README.md"
+    rd.mkdir(parents=True, exist_ok=True)
+    readme_path.write_text("\n".join(lines), encoding="utf-8")
+    return readme_path

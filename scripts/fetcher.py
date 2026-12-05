@@ -47,6 +47,7 @@ from _common import (
     parse_date_utc,
     read_json,
     read_jsonl,
+    run_state_dir,
     sanitize_untrusted_delimiters,
     write_json,
 )
@@ -927,14 +928,15 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         return 0 if res["fetched_ok"] else 1
 
     run_dir = Path(args.run_dir).expanduser().resolve()
-    scored = read_jsonl(run_dir / "scored_candidates.jsonl")
+    state = run_state_dir(run_dir)
+    scored = read_jsonl(state / "scored_candidates.jsonl")
     if not scored:
-        raise SystemExit(f"ERROR: No scored_candidates.jsonl found in {run_dir}. Run `scorer.py score` first.")
+        raise SystemExit(f"ERROR: No scored_candidates.jsonl found in {state}. Run `scorer.py score` first.")
     selected = [s for s in scored if s.get("selected_for_fetch")][: args.top or None]
 
-    ft_dir, cache_dir = run_dir / "fulltexts", run_dir / "html_cache"
+    ft_dir, cache_dir = state / "fulltexts", state / "html_cache"
     ft_dir.mkdir(parents=True, exist_ok=True)
-    manifest_path, fp_path = run_dir / "fetch_manifest.json", run_dir / "domain_fingerprints.json"
+    manifest_path, fp_path = state / "fetch_manifest.json", state / "domain_fingerprints.json"
     fetch_manifest: dict[str, Any] = read_json(manifest_path, {}) or {}
     domain_fps: dict[str, Any] = read_json(fp_path, {}) or {}
     fp_lock = threading.Lock()
@@ -979,7 +981,7 @@ def cmd_fetch(args: argparse.Namespace) -> int:
                 entry["source_id"] = sid
                 if res["fetched_ok"]:
                     _save_fulltext_file(ft_dir / f"{sid}.md", item, res)
-                    entry["fulltext_path"] = str((ft_dir / f"{sid}.md").relative_to(run_dir))
+                    entry["fulltext_path"] = (ft_dir / f"{sid}.md").relative_to(run_dir).as_posix()
                     succeeded += 1
                     if res["injection_warning"]:
                         injection_flagged.append(sid)

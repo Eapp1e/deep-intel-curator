@@ -27,6 +27,7 @@ from _common import (
     read_json,
     read_jsonl,
     recency_decay_score,
+    run_state_dir,
     text_similarity,
     write_json,
     write_jsonl,
@@ -315,12 +316,13 @@ def score_and_select(
 
 def cmd_score(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve()
-    manifest = read_json(run_dir / "run_manifest.json")
+    state = run_state_dir(run_dir)
+    manifest = read_json(state / "run_manifest.json")
     if not manifest:
         raise SystemExit(f"ERROR: run_manifest.json not found in {run_dir}")
-    raw_items = read_jsonl(run_dir / "raw_items.jsonl")
+    raw_items = read_jsonl(state / "raw_items.jsonl")
     if not raw_items:
-        raise SystemExit(f"ERROR: raw_items.jsonl is empty in {run_dir}. Ingest items first.")
+        raise SystemExit(f"ERROR: raw_items.jsonl is empty in {state}. Ingest items first.")
     intent = args.intent or manifest.get("intent") or "general"
     pack = args.domain or manifest.get("domain_pack") or detect_domain_pack(manifest.get("topic", ""), "auto")
 
@@ -332,10 +334,10 @@ def cmd_score(args: argparse.Namespace) -> int:
         matrix_path=Path(args.source_matrix) if args.source_matrix else RESOURCES_DIR / "source_matrix.yaml",
         half_life_override=args.half_life, dedup_threshold=args.dedup_threshold, top_k_override=args.top_k,
     )
-    write_jsonl(run_dir / "scored_candidates.jsonl", scored)
-    write_jsonl(run_dir / "dropped_items.jsonl", dropped)
+    write_jsonl(state / "scored_candidates.jsonl", scored)
+    write_jsonl(state / "dropped_items.jsonl", dropped)
     manifest["current_stage"] = "stage_3a_rule_scored"
-    write_json(run_dir / "run_manifest.json", manifest)
+    write_json(state / "run_manifest.json", manifest)
 
     selected = [s for s in scored if s["selected_for_fetch"]]
     persp_c, arch_c, root_c = {}, {}, {}

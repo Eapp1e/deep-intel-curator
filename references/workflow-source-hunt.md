@@ -21,8 +21,8 @@ solely from training memory without live verification!
    `community_practitioner`), and register them via `ledger.py register-sources --run-dir "<RUN_DIR>"`.
 3. **Stage 1b — Generate & Register Standardized Breadth Matrix (`B1..B10`)**:
    ```bash
-   python "<SKILL_DIR>/scripts/registry_cli.py" breadth-plan --run-dir "<RUN_DIR>" --topic "<DOMAIN>" --en-topic "<EN_DOMAIN>" --intent "<INTENT>" --out "<RUN_DIR>/plan_input.json"
-   python "<SKILL_DIR>/scripts/ledger.py" plan --run-dir "<RUN_DIR>" --file "<RUN_DIR>/plan_input.json"
+   python "<SKILL_DIR>/scripts/registry_cli.py" breadth-plan --run-dir "<RUN_DIR>" --topic "<DOMAIN>" --en-topic "<EN_DOMAIN>" --intent "<INTENT>" --out "<RUN_DIR>/_workspace/tmp/plan_input.json"
+   python "<SKILL_DIR>/scripts/ledger.py" plan --run-dir "<RUN_DIR>" --file "<RUN_DIR>/_workspace/tmp/plan_input.json"
    ```
    Sweep all 4 universal archetypes across this domain's real authoritative
    institutions, databases, trade publications, and practitioner communities (plus
@@ -41,4 +41,4 @@ solely from training memory without live verification!
    - Pass `gate_check.py --stage coverage` (≥ 15 verified independent domains, ≥ 10 S/A sources).
    - Write report using the **Source-Hunt Template** in [report-templates.md](./report-templates.md), clearly grouping into **S-Tier (Must Follow) / A-Tier (High Signal) / B-Tier (Supplementary)** with RSS/RSSHub links and update frequency.
    - Pass `gate_check.py --stage report`.
-   - Run `registry_cli.py nominate --run-dir "<RUN_DIR>"` and offer one-click promotion (`registry_cli.py promote`) + OPML export (`registry_cli.py export-opml --out "<RUN_DIR>/curated_sources.opml"`).
+   - Run `registry_cli.py nominate --run-dir "<RUN_DIR>"`, offer one-click promotion (`registry_cli.py promote`) + OPML export (`registry_cli.py export-opml --out "<RUN_DIR>/curated_sources.opml"`), and finish with `ledger.py finalize --run-dir "<RUN_DIR>"`.

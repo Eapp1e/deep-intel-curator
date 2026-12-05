@@ -26,5 +26,5 @@ ratio and strict recency anchoring (half-life = 14 days).
 5. **Grade, Gate 2/3 & Optional Delta Diff**:
    - Grade Top 12–15 items via `ledger.py next-batch` + `ledger.py add-evidence`.
    - Pass `gate_check.py --stage coverage` (≥ 8 independent domains, ≥ 6 S/A items).
-   - Synthesize using the **Radar Template** in [report-templates.md](./report-templates.md) and pass `gate_check.py --stage report`.
+   - Synthesize using the **Radar Template** in [report-templates.md](./report-templates.md), pass `gate_check.py --stage report`, and close with `ledger.py finalize --run-dir "<RUN_DIR>"`.
    - For weekly/periodic tracking, run `ledger.py diff --old "<PREV_RUN_DIR>" --new "<RUN_DIR>" --format md`.

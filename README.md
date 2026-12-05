@@ -38,7 +38,17 @@ Asking an AI agent to "search and summarize topic X" usually fails in two predic
 
 ## What It Produces
 
-Each verified run outputs a citation-checked Markdown report, an optional **single-file offline HTML report** (zero CDN), and a **structured AI Handoff package** (`.md` / `.json`) ready to feed into downstream agents.
+Each finalized run keeps the run folder root clean — exposing only user-facing deliverables plus an auto-generated `README.md` guide, while isolating all internal pipeline state, raw full-text caches, and audit ledgers inside `_workspace/`:
+
+```text
+runs/<date>_<topic>/
+├── README.md            # Auto-generated guide: what to open first, file sizes, when to use each file
+├── report_visual.html   # Start here: zero-CDN interactive report (EN/ZH toggle, charts, source filters)
+├── report.md            # Full citation-verified Markdown report (for Obsidian/Notion & editing)
+├── report_en.md         # Optional bilingual companion Markdown
+├── ai_handoff.md        # Compact XML-delimited context package for downstream AI agents
+└── _workspace/          # Internal ledgers, fulltexts/, query matrix & audit trail (ignore for reading)
+```
 
 ### Bilingual Editorial Report (`Report / 正文`)
 
@@ -116,6 +126,7 @@ flowchart LR
 | SEO spam & single-platform dominance | **7-Factor Scoring + Dedup + RRF (`scripts/scorer.py`)**: Intent-weighted 7-factor quality score, `Tier D` farm dropping, CJK/EN near-duplicate clustering, Reciprocal Rank Fusion (`K=60`), `<= 28%` root-domain cap, and 5-perspective × 4-archetype slot reservation. |
 | Uncalibrated LLM grading | **Two-Stage 100-Point Scoring**: `RuleScore (0–50, deterministic Python)` + `SemanticScore (0–50, batched full-text LLM rubric, rigor capped <= 8.0 if unread)` → `S (85–100) / A (70–84) / B (55–69) / DROP (< 55)`. |
 | Ephemeral one-off research | **Self-Evolving Source Flywheel (`scripts/registry_cli.py`)**: Nominates high-scoring domains with auto-detected RSS/Atom feeds, runs `health-check`, diffs recurring runs (`ledger.py diff`), and exports OPML 2.0. |
+| Cluttered output directories | **Workspace Isolation & Auto `README.md` (`ledger.py finalize`)**: Keeps `<run_id>/` root limited to user deliverables + an auto-generated navigation `README.md`, isolating machine state (`*.jsonl`, `fulltexts/`, manifests) into `_workspace/` and cleaning ephemeral batch inputs (with 100% backward compatibility for legacy flat runs). |
 
 ---
 
@@ -187,15 +198,16 @@ python scripts/ledger.py next-batch --run-dir runs/<run_id> --size 6 --include-p
 python scripts/ledger.py add-evidence --run-dir runs/<run_id> --file examples/sample_evidence_cards.json
 python scripts/gate_check.py --stage coverage --run-dir runs/<run_id>
 
-# 7. Export bibliography & synthesis brief, verify integrity + Gate 3 (Report)
-python scripts/ledger.py export-bib --run-dir runs/<run_id> --out runs/<run_id>/bib_appendix.md
-python scripts/ledger.py export-brief --run-dir runs/<run_id> --out runs/<run_id>/synthesis_brief.md
+# 7. Export bibliography & synthesis brief into _workspace/, verify integrity + Gate 3 (Report)
+python scripts/ledger.py export-bib --run-dir runs/<run_id> --out runs/<run_id>/_workspace/bib_appendix.md
+python scripts/ledger.py export-brief --run-dir runs/<run_id> --out runs/<run_id>/_workspace/synthesis_brief.md
 python scripts/ledger.py verify-integrity --run-dir runs/<run_id>
 python scripts/gate_check.py --stage report --run-dir runs/<run_id> --report runs/<run_id>/report.md
 
-# 8. Render bilingual standalone HTML report & AI Handoff file
+# 8. Render bilingual standalone HTML report, export AI Handoff & finalize clean run directory
 python scripts/visualizer.py render --run-dir runs/<run_id> --style paper --theme system --lang auto
 python scripts/ledger.py export-ai --run-dir runs/<run_id> --format md --out runs/<run_id>/ai_handoff.md
+python scripts/ledger.py finalize --run-dir runs/<run_id>
 
 # 9. Source flywheel: profile, nominate, health-check, list/diff runs & OPML 2.0
 python scripts/registry_cli.py profile

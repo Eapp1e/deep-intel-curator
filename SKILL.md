@@ -38,6 +38,13 @@ All scripts live in `./scripts/` and run with zero mandatory paid API keys.
 4. **Facts vs Inference Separation**: Never fabricate missing metrics or URLs.
    Single-source claims must be tagged `[单源待核]`; unresolved gaps must be
    disclosed openly.
+5. **Clean Deliverable Root & Workspace Hygiene**: Keep `<RUN_DIR>/` root strictly
+   for user-facing deliverables (`README.md`, `report_visual.html`, `report.md`,
+   optional `report_en.md` / `ai_handoff.md` / `curated_sources.opml`) plus a
+   single `_workspace/` directory. Write all temporary batch/plan/card inputs into
+   `<RUN_DIR>/_workspace/tmp/` (or pipe via stdin), write internal drafting files
+   (`bib_appendix.md`, `synthesis_brief.md`) into `<RUN_DIR>/_workspace/`, and
+   always end the run with `scripts/ledger.py finalize --run-dir "<RUN_DIR>"`.
 
 ---
 
@@ -87,9 +94,9 @@ run path returned by Stage 0.
    **4 universal archetypes** (`primary_authoritative`, `structured_data_artifacts`,
    `deep_editorial`, `community_practitioner`), and register them for this run:
    ```bash
-   python "<SKILL_DIR>/scripts/ledger.py" register-sources --run-dir "<RUN_DIR>" --file "<DISCOVERED_SOURCES.json>"
+   python "<SKILL_DIR>/scripts/ledger.py" register-sources --run-dir "<RUN_DIR>" --file "<RUN_DIR>/_workspace/tmp/discovered_input.json"
    ```
-   *(Optional audit)* Inspect effective ranked platforms (`discovered_sources.json`
+   *(Optional audit)* Inspect effective ranked platforms (`_workspace/discovered_sources.json`
    + optional domain pack + universal base):
    ```bash
    python "<SKILL_DIR>/scripts/registry_cli.py" matrix --run-dir "<RUN_DIR>" --intent "<INTENT>" --limit 15
@@ -101,19 +108,19 @@ run path returned by Stage 0.
    ```bash
    python "<SKILL_DIR>/scripts/registry_cli.py" breadth-plan \
      --run-dir "<RUN_DIR>" --topic "<ZH_TOPIC>" --en-topic "<EN_TOPIC>" --intent "<INTENT>" \
-     --out "<RUN_DIR>/plan_input.json"
+     --out "<RUN_DIR>/_workspace/tmp/plan_input.json"
    ```
-3. Refine `<RUN_DIR>/plan_input.json` if needed and register it (exits `2` if any
+3. Refine `<RUN_DIR>/_workspace/tmp/plan_input.json` if needed and register it (exits `2` if any
    required perspective is missing):
    ```bash
-   python "<SKILL_DIR>/scripts/ledger.py" plan --run-dir "<RUN_DIR>" --file "<RUN_DIR>/plan_input.json"
+   python "<SKILL_DIR>/scripts/ledger.py" plan --run-dir "<RUN_DIR>" --file "<RUN_DIR>/_workspace/tmp/plan_input.json"
    ```
 
 ### Stage 2 — Dual-Channel Breadth Harvesting & Gate 1 (Breadth Gate)
 - **Channel A (Adaptive Vertical & RSS Harvester)**: Auto-adapts to `domain_pack`
   (`tech_ai_coding` runs keyless HN/arXiv/HF Papers/GitHub/V2EX/Juejin/RSS;
   `universal` runs domain-neutral RSS + configured L1 search engines and outputs
-  site-scoped queries from `<RUN_DIR>/discovered_sources.json` without tech-only noise).
+  site-scoped queries from `<RUN_DIR>/_workspace/discovered_sources.json` without tech-only noise).
   Pass `--zh-query` alongside `--query` to harvest English and Chinese hubs in one concurrent call:
   ```bash
   python "<SKILL_DIR>/scripts/harvester.py" harvest --query "<EN_QUERY>" --zh-query "<ZH_QUERY>" --run-dir "<RUN_DIR>"
@@ -121,9 +128,9 @@ run path returned by Stage 0.
 - **Channel B (Bilingual & Site-Scoped Breadth Sweep)**: Execute host `search_web`
   (and parallel `research` subagents for `deep-dive`/`ultra`) covering `B1..B10`
   across the domain's discovered authorities and cross-domain hubs, ingesting
-  batches and recording hops:
+  batches (from `<RUN_DIR>/_workspace/tmp/` or stdin) and recording hops:
   ```bash
-  python "<SKILL_DIR>/scripts/ledger.py" ingest --run-dir "<RUN_DIR>" --file "<BATCH.json>" --channel web --perspective "<PERSPECTIVE>"
+  python "<SKILL_DIR>/scripts/ledger.py" ingest --run-dir "<RUN_DIR>" --file "<RUN_DIR>/_workspace/tmp/batch.json" --channel web --perspective "<PERSPECTIVE>"
   python "<SKILL_DIR>/scripts/ledger.py" add-hop --run-dir "<RUN_DIR>" --hop-type seed --perspective "<PERSPECTIVE>" --channel web --query "<QUERY>" --hits-count <N>
   ```
 - **Stage 3a Pre-Selection + Gate 1 (Breadth Hard Gate)**: Score using the effective
@@ -136,7 +143,7 @@ run path returned by Stage 0.
   ```
 
 ### Stage 3 — Fulltext Extraction & Batched LLM Grading
-1. **Fulltext Extraction**: Download clean Markdown into `<RUN_DIR>/fulltexts/`
+1. **Fulltext Extraction**: Download clean Markdown into `<RUN_DIR>/_workspace/fulltexts/`
    with per-domain AutoThrottle + `Retry-After` backoff, adaptive main-content
    fingerprinting (plus HTML table & CJK charset preservation), arXiv HTML5 /
    GitHub raw README fast-paths, incremental checkpoint resume, RSS/date
@@ -152,7 +159,7 @@ run path returned by Stage 0.
    (prevents context degradation), and log structured Evidence Cards (`E1`, `E2`, ...):
    ```bash
    python "<SKILL_DIR>/scripts/ledger.py" next-batch --run-dir "<RUN_DIR>" --size 6
-   python "<SKILL_DIR>/scripts/ledger.py" add-evidence --run-dir "<RUN_DIR>" --file "<CARDS_BATCH.json>"
+   python "<SKILL_DIR>/scripts/ledger.py" add-evidence --run-dir "<RUN_DIR>" --file "<RUN_DIR>/_workspace/tmp/cards_batch.json"
    ```
 
 ### Stage 4 — Coverage Hard Gate & Delta Loop
@@ -165,14 +172,14 @@ python "<SKILL_DIR>/scripts/gate_check.py" --stage coverage --run-dir "<RUN_DIR>
   the gate (max 2 delta rounds; if still short after max rounds, pass
   `--allow-override-after-max` and disclose the exact gaps in the final report).
 
-### Stage 5 — Synthesis, Citation Verification & Report Gate
+### Stage 5 — Synthesis, Citation Verification, Report Gate & Finalize
 1. Export the verified scoring transparency table and (for `deep-dive`/`ultra`)
-   the perspective-grouped synthesis brief + red-team tensions checklist:
+   the perspective-grouped synthesis brief into `<RUN_DIR>/_workspace/`:
    ```bash
-   python "<SKILL_DIR>/scripts/ledger.py" export-bib --run-dir "<RUN_DIR>" --out "<RUN_DIR>/bib_appendix.md"
-   python "<SKILL_DIR>/scripts/ledger.py" export-brief --run-dir "<RUN_DIR>" --out "<RUN_DIR>/synthesis_brief.md"
+   python "<SKILL_DIR>/scripts/ledger.py" export-bib --run-dir "<RUN_DIR>" --out "<RUN_DIR>/_workspace/bib_appendix.md"
+   python "<SKILL_DIR>/scripts/ledger.py" export-brief --run-dir "<RUN_DIR>" --out "<RUN_DIR>/_workspace/synthesis_brief.md"
    ```
-2. Draft `<RUN_DIR>/report.md` strictly from `evidence_cards.jsonl` / `synthesis_brief.md`
+2. Draft `<RUN_DIR>/report.md` strictly from `_workspace/evidence_cards.jsonl` / `_workspace/synthesis_brief.md`
    following [report-templates.md](./references/report-templates.md), binding every
    factual claim to `[E#]` IDs. For `ultra` mode, run the Red-Team pass before finalizing.
 3. Run the final report verification gate (fix and retry up to 3 times on `Exit 1`):
@@ -194,6 +201,13 @@ python "<SKILL_DIR>/scripts/gate_check.py" --stage coverage --run-dir "<RUN_DIR>
    `洞察 / Insights` tab, consolidated `信源 / Sources` charts + ledger + CSV export,
    `审计 / Audit` tab, single-dot 5-theme picker `paper|swiss|nordic|sepia|mono`, embedded
    AI Handoff export menu, SVG favicon, and PDF print CSS) and `<RUN_DIR>/ai_handoff.md`.
+5. **Mandatory Finalize (Clean Folder & Auto `README.md`)**: Always run `finalize`
+   before presenting results so any stray internal files move into `_workspace/`,
+   ephemeral batch/input JSONs are cleaned, and `<RUN_DIR>/README.md` is refreshed
+   with exact file sizes and usage guidance:
+   ```bash
+   python "<SKILL_DIR>/scripts/ledger.py" finalize --run-dir "<RUN_DIR>"
+   ```
 
 ### Stage 6 — Source Flywheel, Feed Health & Recurring Diff
 - Nominate newly discovered S/A-tier domains (automatically surfacing auto-detected

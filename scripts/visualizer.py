@@ -33,6 +33,8 @@ from _common import (
     load_effective_source_matrix,
     read_json,
     read_jsonl,
+    run_state_dir,
+    write_run_readme,
 )
 from ledger import build_ai_handoff
 from scorer import infer_source_archetype
@@ -781,8 +783,9 @@ def render_visual_report(
     default_style: str = "paper",
     default_lang: str = "auto",
 ) -> dict[str, Any]:
-    manifest = read_json(run_dir / "run_manifest.json", {}) or {}
-    hops, raw_items, scored, dropped, cards = (read_jsonl(run_dir / f) for f in ("hops.jsonl", "raw_items.jsonl", "scored_candidates.jsonl", "dropped_items.jsonl", "evidence_cards.jsonl"))
+    state = run_state_dir(run_dir)
+    manifest = read_json(state / "run_manifest.json", {}) or {}
+    hops, raw_items, scored, dropped, cards = (read_jsonl(state / f) for f in ("hops.jsonl", "raw_items.jsonl", "scored_candidates.jsonl", "dropped_items.jsonl", "evidence_cards.jsonl"))
     pack = manifest.get("domain_pack") or detect_domain_pack(manifest.get("topic", ""), "auto")
     effective = load_effective_source_matrix(domain_pack=pack, run_dir=run_dir)
     platforms, discovered = effective["platforms"], effective.get("discovered_platforms") or {}
@@ -851,7 +854,7 @@ def render_visual_report(
             arch_counts[arch] = arch_counts.get(arch, 0) + 1
 
     selected_cnt = sum(1 for s in scored if s.get("selected_for_fetch")) or len(cards)
-    ft_downloaded = len(list((run_dir / "fulltexts").glob("*.md"))) if (run_dir / "fulltexts").exists() else ft_cnt
+    ft_downloaded = len(list((state / "fulltexts").glob("*.md"))) if (state / "fulltexts").exists() else ft_cnt
     flow_svg = _svg_screening_flow([("原始采集", "Raw Harvested", max(len(raw_items), len(cards))), ("去重清洗", "Deduplicated", max(len(scored), len(cards))), ("全文抽取", "Fulltext Read", max(ft_downloaded, ft_cnt)), ("有效入选", "Verified Kept", len(valid_cards))])
     arch_svg = _svg_archetype_donut([(*ARCH_BI[a], arch_counts.get(a, 0)) for a in ARCHETYPES])
     persp_svg = _svg_perspective_radar([(*PERSP_BI[p], persp_counts.get(p, 0)) for p in PERSPECTIVES])
@@ -923,7 +926,7 @@ def render_visual_report(
         f'<nav id="toc-nav">{toc_inner_html}</nav></aside>'
     ) if has_toc else ""
 
-    gate_word = "OVERRIDE" if manifest.get("coverage_override_used") else ("VERIFIED" if ("verified" in stage or "passed" in stage) else stage.upper() or "DRAFT")
+    gate_word = "OVERRIDE" if manifest.get("coverage_override_used") else ("VERIFIED" if ("verified" in stage or "passed" in stage or "finalized" in stage) else stage.upper() or "DRAFT")
     style_val = default_style if default_style in STYLE_PRESETS else "paper"
     mode_val = default_theme if default_theme in ("system", "light", "dark") else "system"
     init_scheme = mode_val if mode_val in ("light", "dark") else "light"
@@ -1080,6 +1083,8 @@ const HAS_DUAL_LANG = {"true" if has_dual_lang else "false"};
     target_out = out_path or (run_dir / "report_visual.html")
     target_out.parent.mkdir(parents=True, exist_ok=True)
     target_out.write_text(page_html, encoding="utf-8")
+    if target_out.parent.resolve() == run_dir.resolve() and (state / "run_manifest.json").exists():
+        write_run_readme(run_dir)
     return {
         "status": "ok", "output_html": str(target_out.resolve()), "bytes": len(page_html.encode("utf-8")),
         "style": style_val, "color_mode": mode_val, "default_lang": init_lang, "dual_language_body": has_dual_lang,

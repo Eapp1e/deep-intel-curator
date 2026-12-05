@@ -31,6 +31,7 @@ from _common import (
     parse_date_utc,
     read_json,
     read_jsonl,
+    run_state_dir,
     save_yaml,
 )
 from harvester import HEADERS as HARVESTER_HEADERS, _parse_feed_xml
@@ -54,7 +55,7 @@ def _resolve_pack_and_dir(*, topic: str = "", domain_arg: str = "auto", run_dir_
     if domain_arg and domain_arg != "auto":
         return detect_domain_pack(topic, domain_arg), run_dir
     if run_dir is not None:
-        man = read_json(run_dir / "run_manifest.json", {}) or {}
+        man = read_json(run_state_dir(run_dir) / "run_manifest.json", {}) or {}
         if man.get("domain_pack"):
             return str(man["domain_pack"]), run_dir
         topic = topic or str(man.get("topic") or "")
@@ -127,8 +128,9 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 def cmd_nominate(args: argparse.Namespace) -> int:
     run_dir = Path(args.run_dir).expanduser().resolve()
-    cards = read_jsonl(run_dir / "evidence_cards.jsonl")
-    fetch_meta = read_json(run_dir / "fetch_manifest.json", {}) or {}
+    state = run_state_dir(run_dir)
+    cards = read_jsonl(state / "evidence_cards.jsonl")
+    fetch_meta = read_json(state / "fetch_manifest.json", {}) or {}
     reg, tiers = _load_registry(Path(args.registry)), load_yaml(Path(args.domain_tiers), {}) or {}
 
     feeds_by_dom = {}

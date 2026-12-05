@@ -38,7 +38,17 @@
 
 ## 产出物与界面
 
-每次通过门禁验收的调研，除纯净 Markdown 终稿外，还可一键输出**零 CDN 单文件离线可视化 HTML 报告**，以及可直接交付给下游 AI 的**结构化交接文件**（`.md` / `.json`）。
+每次验收并归档的调研，根目录只保留**面向用户的核心交付物**和一份自动生成的 `README.md` 导航说明，所有流水线中间状态、原文缓存与审计账本统一收纳至 `_workspace/`：
+
+```text
+runs/<date>_<topic>/
+├── README.md            # 自动生成的使用导航：先看哪个、文件大小与各文件适用场景
+├── report_visual.html   # 阅读首选：零 CDN 单文件可视化报告（中英切换、图表、信源筛选）
+├── report.md            # 带 [E#] 引用核验的完整 Markdown 报告（适合归档、二次编辑）
+├── report_en.md         # 可选英文伴随版 Markdown
+├── ai_handoff.md        # 面向下游 AI / Agent 的高信噪比 XML 语义交接包
+└── _workspace/          # 内部流水线状态、fulltexts/ 原文与审计账本（日常阅读可忽略）
+```
 
 ### 中英双语阅读页（`正文 / Report`）
 
@@ -116,6 +126,7 @@ flowchart LR
 | SEO 农场刷屏与单平台霸榜 | **七维分意图打分 + 去重 + RRF（`scripts/scorer.py`）**：按意图动态加权 7 项信源因子、自动淘汰 `Tier D` 农场、中英文近重复聚类、RRF 融合（`K=60`）、单根域占比 `<= 28%` 上限，并按五视角 × 四原型保底选池。 |
 | 大模型拍脑袋打分漂移 | **两段式可解释 100 分**：Python 确定性规则分（`0–50`）+ LLM 原文分批精读分（`0–50`，未读全文时论证严谨度硬上限 `<= 8.0`）→ `S (85–100) / A (70–84) / B (55–69) / DROP (< 55)`。 |
 | 每次调研从零开始 | **自进化信源库飞轮（`scripts/registry_cli.py`）**：自动提名 S/A 级新域名（附探测到的 RSS/Atom 地址）、订阅源 `health-check` 巡检、跨轮 `ledger.py diff` 与 OPML 2.0 导出。 |
+| 产物目录杂乱无主次 | **工作区隔离与自动 `README.md`（`ledger.py finalize`）**：根目录仅保留用户交付物和自动生成的使用说明 `README.md`，所有机器台账（`*.jsonl`、`fulltexts/`、配置清单）隔离至 `_workspace/`，并自动清理临时批处理文件（完全向后兼容旧版扁平运行目录）。 |
 
 ---
 
@@ -187,15 +198,16 @@ python scripts/ledger.py next-batch --run-dir runs/<run_id> --size 6 --include-p
 python scripts/ledger.py add-evidence --run-dir runs/<run_id> --file examples/sample_evidence_cards.json
 python scripts/gate_check.py --stage coverage --run-dir runs/<run_id>
 
-# 7. 导出信源透明表与整合简报，校验完整性 + Gate 3（终稿审计）
-python scripts/ledger.py export-bib --run-dir runs/<run_id> --out runs/<run_id>/bib_appendix.md
-python scripts/ledger.py export-brief --run-dir runs/<run_id> --out runs/<run_id>/synthesis_brief.md
+# 7. 导出信源透明表与整合简报至 _workspace/，校验完整性 + Gate 3（终稿审计）
+python scripts/ledger.py export-bib --run-dir runs/<run_id> --out runs/<run_id>/_workspace/bib_appendix.md
+python scripts/ledger.py export-brief --run-dir runs/<run_id> --out runs/<run_id>/_workspace/synthesis_brief.md
 python scripts/ledger.py verify-integrity --run-dir runs/<run_id>
 python scripts/gate_check.py --stage report --run-dir runs/<run_id> --report runs/<run_id>/report.md
 
-# 8. 生成中英双语可视化 HTML 报告及 AI 交接文件
+# 8. 生成中英双语可视化 HTML 报告、AI 交接文件并收尾归档运行目录
 python scripts/visualizer.py render --run-dir runs/<run_id> --style paper --theme system --lang auto
 python scripts/ledger.py export-ai --run-dir runs/<run_id> --format md --out runs/<run_id>/ai_handoff.md
+python scripts/ledger.py finalize --run-dir runs/<run_id>
 
 # 9. 信源库沉淀：查看配置、提名新域名、存活巡检、历史运行管理/对比与 OPML 2.0 导出
 python scripts/registry_cli.py profile
